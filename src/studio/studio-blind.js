@@ -10,7 +10,9 @@ const BLIND_CSS = `
 .bsec{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--fg);margin:0 0 4px;letter-spacing:.04em}
 .bsec:not(:first-child){margin-top:24px}
 .bsec .chips button{font-size:11px;padding:3px 9px}
-.amts.fs{margin:4px 0 12px;font-size:12px;color:var(--dim)}
+.amtRows{display:grid;grid-template-columns:max-content 1fr 44px;gap:2px 10px;align-items:center;margin:8px 0 14px;font-size:12px;color:var(--dim)}.amtRows:empty{display:none}
+.amtRows .fs{display:contents}
+#bFx button[data-no],#bFx2 button[data-no]{opacity:.32}
 .pals{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
 .pals button{height:32px;padding:0;border:1px solid var(--line);border-radius:5px;cursor:pointer;overflow:hidden;display:flex}
 .pals button[aria-pressed=true]{outline:2px solid var(--on-bg);outline-offset:1px}
@@ -44,7 +46,8 @@ const B_COMP_GROUPS = () => [['quiet', BLIND_COMPS.filter(c => c.q && !c.g && c.
 // 气氛分几堆（跟 README 那张表一个分法）
 const B_LOOK_GROUPS = [['all', null], ['air', ['mist', 'afterglow', 'over', 'night', 'lamp', 'darkroom', 'neon', 'dive', 'gradient', 'pearl']], ['tex', ['first', 'watercolor', 'paper', 'press', 'film', 'sandblast', 'signal']], ['lens', ['swirl', 'long', 'glass', 'negative', 'subtitle']], ['word', ['vanish', 'cover', 'flat']], ['print', ['bokashi', 'benday']]];
 const bRe = ks => `<span class="bre" data-ks="${ks}"></span>`;
-const bAmt = k => `<div class="fs amts" data-k="${k}"><span>${t('blind.amt')}</span><input type="range" min="0" max="100" step="1" aria-label="${t('blind.amt_' + k)}"><span class="val"></span></div>`;
+// 浓度：选中的每一样效果 / 修图各一根，跟着眼下这张有哪几样长出来
+const bAmts = k => `<div class="amtRows" data-k="${k}"></div>`;
 // 在纸上点中的那一块：哪一屏都在最上头
 const blindOneHtml = () => `
     <div class="bx"><div class="one" id="bOne" hidden>
@@ -71,10 +74,10 @@ const blindPaneHtml = () => `
     <details class="fold" style="margin-top:0"><summary>${t('blind.mineInk')}</summary><div class="chips bLock" style="display:flex"><button data-k="ink">${t('blind.useInk')}</button></div><div id="palInk"></div></details>
   </div>
   <div class="pane bx" data-p="feel">
-    <div class="bsec"><span>${t('blind.s_fx')}</span><span class="chips">${bRe('fx')}</span></div>${bAmt('fx')}
-    <div class="chips" id="bFx"></div><details class="fold"><summary>${t('blind.more')}</summary><div class="chips" id="bFx2"></div></details>
-    <div class="bsec"><span>${t('blind.s_post')}</span><span class="chips">${bRe('post')}</span></div>${bAmt('post')}
-    <div class="chips" id="bPost"></div>
+    <div class="bsec"><span>${t('blind.s_fx')}</span><span class="chips">${bRe('fx')}</span></div>
+    <div class="chips" id="bFx"></div><p class="pkhint" id="bFxNo" hidden>${t('blind.fxNone')}</p><details class="fold"><summary>${t('blind.more')}</summary><div class="chips" id="bFx2"></div></details>${bAmts('fx')}
+    <div class="bsec"><span>${t('blind.s_post')}</span><span class="chips">${bRe('post')}</span></div>
+    <div class="chips" id="bPost"></div>${bAmts('post')}
   </div>
   <div class="pane bx" data-p="add"><div class="sub" style="margin-top:0">${t('blind.addNow')}</div><div class="chips" id="bItems"></div><div id="bAdd"></div></div>`;
 
@@ -168,12 +171,14 @@ function mountBlind({ resume, mask, st, draw, repaint, sync, alive, tip, keep, k
     go(patch);
   };
 
-  // ── 浓淡：效果（字上的）和修图（整张的）各一根 ──────────────────
+  // ── 浓淡：每一样效果、每一样修图各一根，调哪样只动哪样 ──────────
+  // 调过的记进设置：以后拆到同一样，还是这个浓度
   let amtWait = 0;
-  mask.querySelectorAll('.amts input').forEach(inp => inp.oninput = () => {
-    const k = inp.parentElement.dataset.k, v = +inp.value / 100; inp.nextElementSibling.textContent = inp.value + '%';
-    if (!st.blind) return;
-    const amt = { fx: 1, post: 1, ...(st.blind.amt || {}), [k]: v }; set({ amt }, 'amt' + k); lastAt = Date.now(); setCfg('blindAmt', amt.fx >= 1 && amt.post >= 1 ? null : amt);
+  const withAmt = (amt, kind, id, v) => { const a = amt || {}, by = a.by || {}; return { ...a, by: { ...by, [kind]: { ...(by[kind] || {}), [id]: v } } }; };
+  mask.querySelectorAll('.amtRows').forEach(box => box.oninput = e => {
+    const inp = e.target; if (!inp.matches('input[type=range]') || !st.blind) return;
+    const kind = box.dataset.k, id = inp.dataset.v, v = +inp.value / 100; inp.nextElementSibling.textContent = inp.value + '%';
+    set({ amt: withAmt(st.blind.amt, kind, id, v) }, 'amt' + kind + id); lastAt = Date.now(); setCfg('blindAmt', withAmt(cfg('blindAmt'), kind, id, v));
     if (!amtWait) amtWait = setTimeout(() => { amtWait = 0; if (alive()) apply(); }, 30);      // 拖着的时候别一像素画一张
   });
 
@@ -260,6 +265,7 @@ function mountBlind({ resume, mask, st, draw, repaint, sync, alive, tip, keep, k
   chip(q('#bPost'), '', t('blind.none')); for (const p of B_POST_MAIN.concat(B_POST_ORDER.filter(p => !B_POST_MAIN.includes(p)))) chip(q('#bPost'), p, t('bp.' + p));
   const toggles = (sel, key, cur) => q(sel).onclick = e => {
     const b = e.target.closest('button'); if (!b || !plan || !plan.blind) return;
+    if (b.dataset.no){ tip(t(plan.blind.fxCan.length ? 'blind.fxSmall' : 'blind.fxNone')); return; }      // 这张上不去的，别白记一步
     const v = b.dataset.v, now = cur(); go({ [key]: !v ? [] : now.includes(v) ? now.filter(x => x !== v) : now.concat(v).slice(-4) });
   };
   toggles('#bFx', 'fx', () => plan.blind.name.fx); toggles('#bFx2', 'fx', () => plan.blind.name.fx); toggles('#bPost', 'post', () => plan.blind.B.post);
@@ -388,7 +394,17 @@ function mountBlind({ resume, mask, st, draw, repaint, sync, alive, tip, keep, k
     name = [short].concat(n.fx.map(f => t('bf.' + f)), n.post.map(f => t('bp.' + f)), n.scene.map(s => t('bs.' + s))).join(' · ');
     q('#bName').textContent = name;
     const own = st.blind.own || {}, B = plan.blind.B, pal = plan.blind.pal;
-    mask.querySelectorAll('.amts').forEach(d => { const v = Math.round(100 * ((st.blind.amt || {})[d.dataset.k] === undefined ? 1 : st.blind.amt[d.dataset.k])), i = d.querySelector('input'); if (+i.value !== v) i.value = v; d.lastElementChild.textContent = v + '%'; });
+    // 浓度那几根：有哪几样就长哪几根（反色、字幕不分浓淡，不给）；名单没变就只改数，别把正拖着的那根拆了
+    const amtIds = { fx: n.fx, post: B.post.filter(p => !B_POST_WHOLE.includes(p)) };
+    mask.querySelectorAll('.amtRows').forEach(box => {
+      const k = box.dataset.k, ids = amtIds[k], pre = k === 'fx' ? 'bf.' : 'bp.';
+      if (box.dataset.ids !== ids.join()){ box.dataset.ids = ids.join(); box.textContent = ''; for (const id of ids){ const d = document.createElement('div'), s = document.createElement('span'), i = document.createElement('input'), v = document.createElement('span'); d.className = 'fs'; s.textContent = t(pre + id); s.title = t(pre + id); Object.assign(i, { type: 'range', min: 0, max: 100, step: 1 }); i.dataset.v = id; i.setAttribute('aria-label', t('blind.amt') + ' · ' + t(pre + id)); v.className = 'val'; d.append(s, i, v); box.append(d); } }
+      box.querySelectorAll('input').forEach(i => { const v = Math.round(100 * blindAmtOf(st.blind.amt, k, i.dataset.v)); if (+i.value !== v) i.value = v; i.nextElementSibling.textContent = v + '%'; });
+    });
+    // 字上的效果只落在大字上：这张上不去的那几颗变灰，一样都上不去就说一声
+    const can = plan.blind.fxCan || B_FX_ORDER;
+    mask.querySelectorAll('#bFx button[data-v], #bFx2 button[data-v]').forEach(b => { const v = b.dataset.v, no = !!v && !can.includes(v) && !n.fx.includes(v); if (no){ b.dataset.no = '1'; b.title = t(can.length ? 'blind.fxSmall' : 'blind.fxNone'); } else if (b.dataset.no){ delete b.dataset.no; b.title = ''; } });
+    q('#bFxNo').hidden = !!can.length;
     press('#bComp', v => v === n.comp); press('#bLook', v => v === n.look); press('#bFx', v => v ? n.fx.includes(v) : !n.fx.length); press('#bFx2', v => n.fx.includes(v)); press('#bPost', v => v ? B.post.includes(v) : !B.post.length);
     press('#bPals', v => v === pal.id); mask.querySelectorAll('.bLock button').forEach(b => b.setAttribute('aria-pressed', String(!!own[b.dataset.k])));
     const act = mask.getRootNode().activeElement;

@@ -19,7 +19,6 @@ const STUDIO_I18N = {
     // ── 药丸 / 面板骨架 ──────────────────────────────────────────
     'pill.clip': '摘',
     'app.title': '拾 句',
-    'blind.amt_fx': '效果浓度', 'blind.amt_post': '修图浓度',
     'full.on': '全屏', 'full.off': '退出全屏', 'full.show': '面板', 'full.hide': '收起面板', 'full.title': '铺满整块屏，整张看得见',
     'theme.auto': '跟随', 'theme.day': '白天', 'theme.night': '黑夜',
     'tab.text': '文', 'tab.paper': '纸', 'tab.font': '字', 'tab.ink': '色', 'tab.layout': '版',
@@ -61,6 +60,7 @@ const STUDIO_I18N = {
     'blind.toFront': '盖到字上', 'blind.toBack': '垫到字下', 'blind.reseed': '换个长相', 'blind.dup': '再来一个', 'blind.del': '删掉', 'blind.home': '归位',
     'blind.l_hero': '主角的字', 'blind.l_body': '正文', 'blind.l_meta': '题头出处日期',
     'blind.compNo': '这段字排不进「{name}」，先给你换了一种。',
+    'blind.fxNone': '这一张没有大字，字上的效果用不上。换个方案，或者用下面的修图。', 'blind.fxSmall': '这张的大字偏小，这一样上不去。',
     'blind.cg': '底', 'blind.ci': '墨', 'blind.ca': '点睛', 'blind.cb': '副色',
     'blind.none': '都不要',
     'bl.first': '最初', 'bc.full': '满排', 'bc.stars': '散星', 'blind.tune': '按配色理论现调一套',
@@ -290,7 +290,6 @@ const STUDIO_I18N = {
     // ── 药丸 / 面板骨架 ──────────────────────────────────────────
     'pill.clip': 'Clip',
     'app.title': 'Shiju',
-    'blind.amt_fx': 'Effect', 'blind.amt_post': 'Finish',
     'full.on': 'Full screen', 'full.off': 'Exit full screen', 'full.show': 'Panel', 'full.hide': 'Hide panel', 'full.title': 'Fill the screen and see the whole sheet',
     'theme.auto': 'System', 'theme.day': 'Day', 'theme.night': 'Night',
     'tab.text': 'Text', 'tab.paper': 'Paper', 'tab.font': 'Type', 'tab.ink': 'Ink', 'tab.layout': 'Layout',
@@ -332,6 +331,7 @@ const STUDIO_I18N = {
     'blind.toFront': 'Over text', 'blind.toBack': 'Under text', 'blind.reseed': 'New look', 'blind.dup': 'Duplicate', 'blind.del': 'Remove', 'blind.home': 'Reset',
     'blind.l_hero': 'Key phrase', 'blind.l_body': 'Body text', 'blind.l_meta': 'Header, source, date',
     'blind.compNo': 'This text does not fit “{name}”, so another layout was used.',
+    'blind.fxNone': 'This sheet has no large type, so text effects have nothing to work on. Try another layout, or use Retouch below.', 'blind.fxSmall': 'The large type on this sheet is too small for this one.',
     'blind.cg': 'ground', 'blind.ci': 'ink', 'blind.ca': 'accent', 'blind.cb': 'second',
     'blind.none': 'None',
     'bl.first': 'The first', 'bc.full': 'Justified', 'bc.stars': 'Stars', 'blind.tune': 'Mix one by colour theory',

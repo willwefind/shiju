@@ -287,3 +287,26 @@ test('老盒子（没有 v）照老样子算', () => {
   const q = S.planPages({ ...base(), text: '我把灯留着，等雪停。你若回来，不必敲门。', blind: { v: 2, seed: 12345, comp: 'fall' } }, makeGauge);
   assert.ok(p.blind && q.blind); assert.ok(S.blindAir({ ...base(), text: 'x' }, { seed: 12345 }));
 });
+
+test('浓度一样一样分开：调过的听自己的，没调过的听老的总浓度，都没有就是满的', () => {
+  const amt = { fx: .5, by: { fx: { melt: .2 }, post: { gauss: 0 } } };
+  assert.equal(S.blindAmtOf(amt, 'fx', 'melt'), .2);
+  assert.equal(S.blindAmtOf(amt, 'fx', 'ink'), .5);       // 0.20 留下的总浓度
+  assert.equal(S.blindAmtOf(amt, 'post', 'gauss'), 0);     // 0 也是调过的，不能当成没调
+  assert.equal(S.blindAmtOf(amt, 'post', 'soft'), 1);
+  assert.equal(S.blindAmtOf(undefined, 'fx', 'melt'), 1);
+});
+
+test('面板说用得上的效果真的上得去，变灰的真的上不去', () => {
+  let none = 0, some = 0;
+  for (let i = 0; i < 40; i++) {
+    const p = plan(TEXTS['短'], i * 31 + 5); if (!p.blind) continue;
+    const can = p.blind.fxCan; if (!can.length) none++; else some++;
+    for (const f of ['melt', 'veil', 'dots']) {
+      const q = S.planPages(st(TEXTS['短'], i * 31 + 5, { blind: { seed: i * 31 + 5, comp: p.blind.comp, look: p.blind.name.look, fx: [f] } }), makeGauge);
+      if (!q.blind || q.blind.comp !== p.blind.comp) continue;
+      assert.equal(q.blind.name.fx.includes(f), can.includes(f), `种子 ${i * 31 + 5} ${p.blind.comp} ${f}`);
+    }
+  }
+  assert.ok(none && some, `两种都该见到：没有大字 ${none}，有大字 ${some}`);
+});

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         拾句 · 网页摘录成图
 // @namespace    https://github.com/willwefind/shiju
-// @version      0.20.0
+// @version      0.20.1
 // @description  在任意网页上选中一段文字，把它排成纸上的摘录，存到本地。可换纸换字、横竖版、多页拆分。
 // @author       willwefind & Ciel
 // @license      AGPL-3.0
@@ -24,7 +24,7 @@
 /* eslint-disable no-undef */
 (function () {
 'use strict';
-const SHIJU_VERSION = '0.20.0';
+const SHIJU_VERSION = '0.20.1';
 
 // ════════════════════════════════════════════════════════════════════
 //  同一页只许有一份
@@ -4535,7 +4535,8 @@ function bTintInk(pal, rnd, force){
 //   own ＝ 这一个盒子里，纸 / 字 / 墨哪几样用自己的；pal/fx/post/items/move ＝ 人自己定过的。
 //   v ＝ 2：每个决定各有各的随机流（字数、题头日期一变，不会连累后头的决定）；老盒子没有 v，照老样子算。
 //   keep ＝「存为常用」时记下的：第几把试成的（turn）、版心和题头怎么摆（room）、哪一套字（face）。
-//   amt ＝ 效果 / 修图的浓度（0–1，不写就是 1）。
+//   amt ＝ 浓度（0–1，不写就是 1）：amt.by.fx / amt.by.post 里是一样一样单调的（{ melt: .4 }）；
+//         amt.fx / amt.post 是 0.20 那根总的，只剩老盒子在用，单调过的那一样不听它。
 // planBlind 只算「谁在哪」，不画一笔（量具用桩就能跑，测试靠它）；画都在 renderBlind。
 const B_FX_ORDER = ['misreg', 'wash', 'echo', 'ink', 'drift', 'dots', 'dither', 'scan', 'wear', 'sand', 'motes', 'scatter', 'smear', 'slit', 'cuts', 'slice', 'split', 'stitch', 'ripple', 'veil', 'blinds', 'trail', 'burst', 'haze', 'glow', 'melt', 'focus', 'bars', 'disc', 'torn', 'brush', 'petals', 'snow'];
 // 面板上：常用的几样露在外头，其余收在「更多」里。掷的时候一样都不用后者
@@ -4663,6 +4664,8 @@ function blindCompose(st, S, pal, fonts, mk, text, hero, word, bl, whole, sd, lo
       const boxes = B.layers.filter(l => ['body', 'meta'].includes(l.role) || l.body).flatMap(l => l.ops.map(op => blindOpRect(B, op))).filter(Boolean);
       B.hit = (px, py, rr) => boxes.some(q => px > q.x - rr && px < q.x + q.w + rr && py > q.y - rr && py < q.y + q.h + rr);
       const fxNames = blindPickFx(B, bRng(sd.fx), bl, c, look);
+      // 人点的效果能落在哪：跟 blindPickFx 里「人自己点过」那一支同一个条件。面板拿它把用不上的那几颗变灰
+      const fxCan = B_FX_ORDER.filter(f => B.layers.some(l => l.role === 'hero' && !l.twin && !l.mask && !l.tex && (!l.body || B_FX_BODY.includes(f))));
       // 🔒 图形和线条一件都不掷，人想要自己添。例外只有玻璃那几片 —— 它们是「局部模糊」，不是图形
       const rp = v2 ? bRng(bSub(sd.post, 31)) : bRng(sd.post);
       B.items = bl.items || [];
@@ -4681,7 +4684,7 @@ function blindCompose(st, S, pal, fonts, mk, text, hero, word, bl, whole, sd, lo
       // 长文滤掉那些糊字的修图之后，别落得光秃秃的：补一层轻的空气
       if (!bl.post && still && look.id !== 'flat' && !ps.some(q => B_LONG_POST.includes(q)) && rq.rnd() < .55) ps = [rq.P(['soft', 'soft', 'film', 'matte', 'multiply'])];
       B.post = B_POST_ORDER.filter(q => ps.includes(q) && (bl.post || !c.calm || c.calm.includes(q)) && (bl.post || !(long || c.long) || B_LONG_POST.includes(q)));
-      return { B, comp: c.id, fxNames, turn: k, room: { mode, A: A0, W: B.W } };
+      return { B, comp: c.id, fxNames, fxCan, turn: k, room: { mode, A: A0, W: B.W } };
     }
   }
   return null;
@@ -4928,7 +4931,9 @@ function bLerp(after, before, k){
   x.globalAlpha = k; x.drawImage(after, 0, 0); x.globalCompositeOperation = 'lighter'; x.globalAlpha = 1 - k; x.drawImage(before, 0, 0);
   x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1; return c;
 }
-const B_POST_WHOLE = ['negate', 'subtitle'];      // 反色掺一半就是一张灰，字幕要么有要么没有：这两样不分浓淡
+const B_POST_WHOLE = ['negate', 'subtitle'];
+// 某一样效果 / 修图眼下多浓：它自己调过就听自己的，没调过听老的那根总的，都没有就是满的
+const blindAmtOf = (amt, kind, id) => { const v = (((amt || {}).by || {})[kind] || {})[id]; return v !== undefined ? v : amt && amt[kind] !== undefined ? amt[kind] : 1; };      // 反色掺一半就是一张灰，字幕要么有要么没有：这两样不分浓淡
 // 读的字里最小的有多大（按 1080 宽算）：磨砂看它收着点
 const blindSmall = B => Math.min(999, ...B.layers.filter(l => l.role === 'body' || l.body).flatMap(l => l.ops.filter(o => o.k !== 'r' && o.s).map(o => o.cell ? Math.min(...o.cell) : o.s))) / B.u;
 // 只问这颗种子的气氛，不排版（重掷的时候先看一眼，一样就不必排）
@@ -4940,7 +4945,7 @@ function blindAir(st, bl){
 function renderBlind(canvas, st, plan, idx){
   const { blind, W, H } = plan;
   if (idx > 0) return renderPage(canvas, blind.innerSt, blind.inner, idx - 1);
-  const { B, pal, sd } = blind, ctx = canvas.getContext('2d'), cache = new Map(), amt = { fx: 1, post: 1, ...((st.blind || {}).amt || {}) };
+  const { B, pal, sd } = blind, ctx = canvas.getContext('2d'), cache = new Map(), amt = (st.blind || {}).amt || {};
   if (canvas.width !== W * DPR || canvas.height !== H * DPR){ canvas.width = W * DPR; canvas.height = H * DPR; }      // 尺寸没变就别重新要一块
   else if (ctx.reset) ctx.reset();      // 连上一张留下的笔（平滑、线帽、字距）一起清，不然同一张重画两遍会差一点点
   else { ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'low'; ctx.lineCap = 'butt'; ctx.lineJoin = 'miter'; ctx.miterLimit = 10; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.clearRect(0, 0, canvas.width, canvas.height); }
@@ -4973,9 +4978,12 @@ function renderBlind(canvas, st, plan, idx){
       for (let k = -1; k * p < (vert ? W : H) + p; k++){ const a = (k + (inv ? 0 : duty)) * p * DPR, n = p * (inv ? duty : 1 - duty) * DPR; vert ? z.fillRect(a, 0, n, H * DPR) : z.fillRect(0, a, W * DPR, n); }
       z.globalCompositeOperation = 'source-over';
     }
-    const kf = l.own ? 1 : amt.fx, plain = kf < 1 && l.fx.length ? bCopy(cv) : null;
-    if (kf > 0) l.fx.forEach((f, k) => { const out = BLIND_FX[f](cv, env(i * 16 + k), l); if (out !== cv){ bFree(cv); cv = out; } });
-    if (plain){ if (kf > 0){ const q = bLerp(cv, plain, kf); bFree(cv); cv = q; } bFree(plain); }
+    // 一样一样过，每一样按它自己的浓度掺回过之前的样子（一样淡了，别的不跟着淡）
+    l.fx.forEach((f, k) => {
+      const kf = l.own ? 1 : blindAmtOf(amt, 'fx', f); if (kf <= 0) return;
+      const plain = kf < 1 ? bCopy(cv) : null, out = BLIND_FX[f](cv, env(i * 16 + k), l); if (out !== cv){ bFree(cv); cv = out; }
+      if (plain){ const q = bLerp(cv, plain, kf); bFree(cv); bFree(plain); cv = q; }
+    });
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(cv, 0, 0); bFree(cv);
     ctx.restore();
   });
@@ -4987,7 +4995,7 @@ function renderBlind(canvas, st, plan, idx){
   // 修图：整张排好了再过一遍
   // （透明底时，会整张铺颜色的那几种就不过了）
   B.post.filter(p => !B.bare || ['gauss', 'defocus', 'swirl', 'matte', 'reeded'].includes(p)).forEach(p => {
-    const k = B_POST_WHOLE.includes(p) ? 1 : amt.post; if (k <= 0) return;
+    const k = B_POST_WHOLE.includes(p) ? 1 : blindAmtOf(amt, 'post', p); if (k <= 0) return;
     const was = k < 1 && p !== 'matte' ? bCopy(canvas) : null;
     BLIND_POST[p](canvas, { ...env(700 + B_POST_ORDER.indexOf(p)), full: B.layers.some(l => l.role === 'hero' && l.read), fonts: B.fonts, subtitle: B.hero ? B.hero.t : '', k, small: blindSmall(B) });
     if (was){ const q = bLerp(canvas, was, k), y = canvas.getContext('2d'); y.setTransform(1, 0, 0, 1, 0, 0); y.globalAlpha = 1; y.globalCompositeOperation = 'copy'; y.drawImage(q, 0, 0); y.globalCompositeOperation = 'source-over'; bFree(q); bFree(was); }
@@ -5186,7 +5194,6 @@ const STUDIO_I18N = {
     // ── 药丸 / 面板骨架 ──────────────────────────────────────────
     'pill.clip': '摘',
     'app.title': '拾 句',
-    'blind.amt_fx': '效果浓度', 'blind.amt_post': '修图浓度',
     'full.on': '全屏', 'full.off': '退出全屏', 'full.show': '面板', 'full.hide': '收起面板', 'full.title': '铺满整块屏，整张看得见',
     'theme.auto': '跟随', 'theme.day': '白天', 'theme.night': '黑夜',
     'tab.text': '文', 'tab.paper': '纸', 'tab.font': '字', 'tab.ink': '色', 'tab.layout': '版',
@@ -5228,6 +5235,7 @@ const STUDIO_I18N = {
     'blind.toFront': '盖到字上', 'blind.toBack': '垫到字下', 'blind.reseed': '换个长相', 'blind.dup': '再来一个', 'blind.del': '删掉', 'blind.home': '归位',
     'blind.l_hero': '主角的字', 'blind.l_body': '正文', 'blind.l_meta': '题头出处日期',
     'blind.compNo': '这段字排不进「{name}」，先给你换了一种。',
+    'blind.fxNone': '这一张没有大字，字上的效果用不上。换个方案，或者用下面的修图。', 'blind.fxSmall': '这张的大字偏小，这一样上不去。',
     'blind.cg': '底', 'blind.ci': '墨', 'blind.ca': '点睛', 'blind.cb': '副色',
     'blind.none': '都不要',
     'bl.first': '最初', 'bc.full': '满排', 'bc.stars': '散星', 'blind.tune': '按配色理论现调一套',
@@ -5457,7 +5465,6 @@ const STUDIO_I18N = {
     // ── 药丸 / 面板骨架 ──────────────────────────────────────────
     'pill.clip': 'Clip',
     'app.title': 'Shiju',
-    'blind.amt_fx': 'Effect', 'blind.amt_post': 'Finish',
     'full.on': 'Full screen', 'full.off': 'Exit full screen', 'full.show': 'Panel', 'full.hide': 'Hide panel', 'full.title': 'Fill the screen and see the whole sheet',
     'theme.auto': 'System', 'theme.day': 'Day', 'theme.night': 'Night',
     'tab.text': 'Text', 'tab.paper': 'Paper', 'tab.font': 'Type', 'tab.ink': 'Ink', 'tab.layout': 'Layout',
@@ -5499,6 +5506,7 @@ const STUDIO_I18N = {
     'blind.toFront': 'Over text', 'blind.toBack': 'Under text', 'blind.reseed': 'New look', 'blind.dup': 'Duplicate', 'blind.del': 'Remove', 'blind.home': 'Reset',
     'blind.l_hero': 'Key phrase', 'blind.l_body': 'Body text', 'blind.l_meta': 'Header, source, date',
     'blind.compNo': 'This text does not fit “{name}”, so another layout was used.',
+    'blind.fxNone': 'This sheet has no large type, so text effects have nothing to work on. Try another layout, or use Retouch below.', 'blind.fxSmall': 'The large type on this sheet is too small for this one.',
     'blind.cg': 'ground', 'blind.ci': 'ink', 'blind.ca': 'accent', 'blind.cb': 'second',
     'blind.none': 'None',
     'bl.first': 'The first', 'bc.full': 'Justified', 'bc.stars': 'Stars', 'blind.tune': 'Mix one by colour theory',
@@ -6033,7 +6041,9 @@ const BLIND_CSS = `
 .bsec{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--fg);margin:0 0 4px;letter-spacing:.04em}
 .bsec:not(:first-child){margin-top:24px}
 .bsec .chips button{font-size:11px;padding:3px 9px}
-.amts.fs{margin:4px 0 12px;font-size:12px;color:var(--dim)}
+.amtRows{display:grid;grid-template-columns:max-content 1fr 44px;gap:2px 10px;align-items:center;margin:8px 0 14px;font-size:12px;color:var(--dim)}.amtRows:empty{display:none}
+.amtRows .fs{display:contents}
+#bFx button[data-no],#bFx2 button[data-no]{opacity:.32}
 .pals{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
 .pals button{height:32px;padding:0;border:1px solid var(--line);border-radius:5px;cursor:pointer;overflow:hidden;display:flex}
 .pals button[aria-pressed=true]{outline:2px solid var(--on-bg);outline-offset:1px}
@@ -6067,7 +6077,8 @@ const B_COMP_GROUPS = () => [['quiet', BLIND_COMPS.filter(c => c.q && !c.g && c.
 // 气氛分几堆（跟 README 那张表一个分法）
 const B_LOOK_GROUPS = [['all', null], ['air', ['mist', 'afterglow', 'over', 'night', 'lamp', 'darkroom', 'neon', 'dive', 'gradient', 'pearl']], ['tex', ['first', 'watercolor', 'paper', 'press', 'film', 'sandblast', 'signal']], ['lens', ['swirl', 'long', 'glass', 'negative', 'subtitle']], ['word', ['vanish', 'cover', 'flat']], ['print', ['bokashi', 'benday']]];
 const bRe = ks => `<span class="bre" data-ks="${ks}"></span>`;
-const bAmt = k => `<div class="fs amts" data-k="${k}"><span>${t('blind.amt')}</span><input type="range" min="0" max="100" step="1" aria-label="${t('blind.amt_' + k)}"><span class="val"></span></div>`;
+// 浓度：选中的每一样效果 / 修图各一根，跟着眼下这张有哪几样长出来
+const bAmts = k => `<div class="amtRows" data-k="${k}"></div>`;
 // 在纸上点中的那一块：哪一屏都在最上头
 const blindOneHtml = () => `
     <div class="bx"><div class="one" id="bOne" hidden>
@@ -6094,10 +6105,10 @@ const blindPaneHtml = () => `
     <details class="fold" style="margin-top:0"><summary>${t('blind.mineInk')}</summary><div class="chips bLock" style="display:flex"><button data-k="ink">${t('blind.useInk')}</button></div><div id="palInk"></div></details>
   </div>
   <div class="pane bx" data-p="feel">
-    <div class="bsec"><span>${t('blind.s_fx')}</span><span class="chips">${bRe('fx')}</span></div>${bAmt('fx')}
-    <div class="chips" id="bFx"></div><details class="fold"><summary>${t('blind.more')}</summary><div class="chips" id="bFx2"></div></details>
-    <div class="bsec"><span>${t('blind.s_post')}</span><span class="chips">${bRe('post')}</span></div>${bAmt('post')}
-    <div class="chips" id="bPost"></div>
+    <div class="bsec"><span>${t('blind.s_fx')}</span><span class="chips">${bRe('fx')}</span></div>
+    <div class="chips" id="bFx"></div><p class="pkhint" id="bFxNo" hidden>${t('blind.fxNone')}</p><details class="fold"><summary>${t('blind.more')}</summary><div class="chips" id="bFx2"></div></details>${bAmts('fx')}
+    <div class="bsec"><span>${t('blind.s_post')}</span><span class="chips">${bRe('post')}</span></div>
+    <div class="chips" id="bPost"></div>${bAmts('post')}
   </div>
   <div class="pane bx" data-p="add"><div class="sub" style="margin-top:0">${t('blind.addNow')}</div><div class="chips" id="bItems"></div><div id="bAdd"></div></div>`;
 
@@ -6191,12 +6202,14 @@ function mountBlind({ resume, mask, st, draw, repaint, sync, alive, tip, keep, k
     go(patch);
   };
 
-  // ── 浓淡：效果（字上的）和修图（整张的）各一根 ──────────────────
+  // ── 浓淡：每一样效果、每一样修图各一根，调哪样只动哪样 ──────────
+  // 调过的记进设置：以后拆到同一样，还是这个浓度
   let amtWait = 0;
-  mask.querySelectorAll('.amts input').forEach(inp => inp.oninput = () => {
-    const k = inp.parentElement.dataset.k, v = +inp.value / 100; inp.nextElementSibling.textContent = inp.value + '%';
-    if (!st.blind) return;
-    const amt = { fx: 1, post: 1, ...(st.blind.amt || {}), [k]: v }; set({ amt }, 'amt' + k); lastAt = Date.now(); setCfg('blindAmt', amt.fx >= 1 && amt.post >= 1 ? null : amt);
+  const withAmt = (amt, kind, id, v) => { const a = amt || {}, by = a.by || {}; return { ...a, by: { ...by, [kind]: { ...(by[kind] || {}), [id]: v } } }; };
+  mask.querySelectorAll('.amtRows').forEach(box => box.oninput = e => {
+    const inp = e.target; if (!inp.matches('input[type=range]') || !st.blind) return;
+    const kind = box.dataset.k, id = inp.dataset.v, v = +inp.value / 100; inp.nextElementSibling.textContent = inp.value + '%';
+    set({ amt: withAmt(st.blind.amt, kind, id, v) }, 'amt' + kind + id); lastAt = Date.now(); setCfg('blindAmt', withAmt(cfg('blindAmt'), kind, id, v));
     if (!amtWait) amtWait = setTimeout(() => { amtWait = 0; if (alive()) apply(); }, 30);      // 拖着的时候别一像素画一张
   });
 
@@ -6283,6 +6296,7 @@ function mountBlind({ resume, mask, st, draw, repaint, sync, alive, tip, keep, k
   chip(q('#bPost'), '', t('blind.none')); for (const p of B_POST_MAIN.concat(B_POST_ORDER.filter(p => !B_POST_MAIN.includes(p)))) chip(q('#bPost'), p, t('bp.' + p));
   const toggles = (sel, key, cur) => q(sel).onclick = e => {
     const b = e.target.closest('button'); if (!b || !plan || !plan.blind) return;
+    if (b.dataset.no){ tip(t(plan.blind.fxCan.length ? 'blind.fxSmall' : 'blind.fxNone')); return; }      // 这张上不去的，别白记一步
     const v = b.dataset.v, now = cur(); go({ [key]: !v ? [] : now.includes(v) ? now.filter(x => x !== v) : now.concat(v).slice(-4) });
   };
   toggles('#bFx', 'fx', () => plan.blind.name.fx); toggles('#bFx2', 'fx', () => plan.blind.name.fx); toggles('#bPost', 'post', () => plan.blind.B.post);
@@ -6411,7 +6425,17 @@ function mountBlind({ resume, mask, st, draw, repaint, sync, alive, tip, keep, k
     name = [short].concat(n.fx.map(f => t('bf.' + f)), n.post.map(f => t('bp.' + f)), n.scene.map(s => t('bs.' + s))).join(' · ');
     q('#bName').textContent = name;
     const own = st.blind.own || {}, B = plan.blind.B, pal = plan.blind.pal;
-    mask.querySelectorAll('.amts').forEach(d => { const v = Math.round(100 * ((st.blind.amt || {})[d.dataset.k] === undefined ? 1 : st.blind.amt[d.dataset.k])), i = d.querySelector('input'); if (+i.value !== v) i.value = v; d.lastElementChild.textContent = v + '%'; });
+    // 浓度那几根：有哪几样就长哪几根（反色、字幕不分浓淡，不给）；名单没变就只改数，别把正拖着的那根拆了
+    const amtIds = { fx: n.fx, post: B.post.filter(p => !B_POST_WHOLE.includes(p)) };
+    mask.querySelectorAll('.amtRows').forEach(box => {
+      const k = box.dataset.k, ids = amtIds[k], pre = k === 'fx' ? 'bf.' : 'bp.';
+      if (box.dataset.ids !== ids.join()){ box.dataset.ids = ids.join(); box.textContent = ''; for (const id of ids){ const d = document.createElement('div'), s = document.createElement('span'), i = document.createElement('input'), v = document.createElement('span'); d.className = 'fs'; s.textContent = t(pre + id); s.title = t(pre + id); Object.assign(i, { type: 'range', min: 0, max: 100, step: 1 }); i.dataset.v = id; i.setAttribute('aria-label', t('blind.amt') + ' · ' + t(pre + id)); v.className = 'val'; d.append(s, i, v); box.append(d); } }
+      box.querySelectorAll('input').forEach(i => { const v = Math.round(100 * blindAmtOf(st.blind.amt, k, i.dataset.v)); if (+i.value !== v) i.value = v; i.nextElementSibling.textContent = v + '%'; });
+    });
+    // 字上的效果只落在大字上：这张上不去的那几颗变灰，一样都上不去就说一声
+    const can = plan.blind.fxCan || B_FX_ORDER;
+    mask.querySelectorAll('#bFx button[data-v], #bFx2 button[data-v]').forEach(b => { const v = b.dataset.v, no = !!v && !can.includes(v) && !n.fx.includes(v); if (no){ b.dataset.no = '1'; b.title = t(can.length ? 'blind.fxSmall' : 'blind.fxNone'); } else if (b.dataset.no){ delete b.dataset.no; b.title = ''; } });
+    q('#bFxNo').hidden = !!can.length;
     press('#bComp', v => v === n.comp); press('#bLook', v => v === n.look); press('#bFx', v => v ? n.fx.includes(v) : !n.fx.length); press('#bFx2', v => n.fx.includes(v)); press('#bPost', v => v ? B.post.includes(v) : !B.post.length);
     press('#bPals', v => v === pal.id); mask.querySelectorAll('.bLock button').forEach(b => b.setAttribute('aria-pressed', String(!!own[b.dataset.k])));
     const act = mask.getRootNode().activeElement;
@@ -8256,7 +8280,7 @@ window.__shiju = { SHIJU_VERSION,
                    installPack, registerUrlPack, packs, packImg, paperMean, contrast, bestInk, hex2rgb, inkOf, allInks,
                    titleStack, familyOf, TAGLINES, wrapVertical, drawColumn, alignOffset, vAdvance,
                    STYLE_KEYS, BUILTIN_PRESETS,
-                   planBlind, blindAir, bClauses, bUnits, bWords, blindSeed, BLIND_COMPS, B_PALETTES, B_FX_ORDER, bTune, bIsQuiet, bLookOk, bLch, bIsMud, bPalW, bAnchor, bGlowColors, bHueGap, bKin,  withDPR, BLIND_LOOKS, BLIND_LONG, BLIND_STYLE, bParas, B_ART, blindAvg, BLIND_GROUND, blindFor, BLIND_FX, BLIND_POST, B_POST_ORDER, B_IMAGE_OF, B_PICTO, BLIND_ITEMS, B_SHAPES, blindNewItem, blindItemBox,
+                   planBlind, blindAir, blindAmtOf, bClauses, bUnits, bWords, blindSeed, BLIND_COMPS, B_PALETTES, B_FX_ORDER, bTune, bIsQuiet, bLookOk, bLch, bIsMud, bPalW, bAnchor, bGlowColors, bHueGap, bKin,  withDPR, BLIND_LOOKS, BLIND_LONG, BLIND_STYLE, bParas, B_ART, blindAvg, BLIND_GROUND, blindFor, BLIND_FX, BLIND_POST, B_POST_ORDER, B_IMAGE_OF, B_PICTO, BLIND_ITEMS, B_SHAPES, blindNewItem, blindItemBox,
                    splitParas, richOf, paintSpans, shiftSpans, spanCommon,
                    openPanel, selfCheck, trySelection };
 })();

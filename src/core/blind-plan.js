@@ -7,7 +7,8 @@
 //   own ＝ 这一个盒子里，纸 / 字 / 墨哪几样用自己的；pal/fx/post/items/move ＝ 人自己定过的。
 //   v ＝ 2：每个决定各有各的随机流（字数、题头日期一变，不会连累后头的决定）；老盒子没有 v，照老样子算。
 //   keep ＝「存为常用」时记下的：第几把试成的（turn）、版心和题头怎么摆（room）、哪一套字（face）。
-//   amt ＝ 效果 / 修图的浓度（0–1，不写就是 1）。
+//   amt ＝ 浓度（0–1，不写就是 1）：amt.by.fx / amt.by.post 里是一样一样单调的（{ melt: .4 }）；
+//         amt.fx / amt.post 是 0.20 那根总的，只剩老盒子在用，单调过的那一样不听它。
 // planBlind 只算「谁在哪」，不画一笔（量具用桩就能跑，测试靠它）；画都在 renderBlind。
 const B_FX_ORDER = ['misreg', 'wash', 'echo', 'ink', 'drift', 'dots', 'dither', 'scan', 'wear', 'sand', 'motes', 'scatter', 'smear', 'slit', 'cuts', 'slice', 'split', 'stitch', 'ripple', 'veil', 'blinds', 'trail', 'burst', 'haze', 'glow', 'melt', 'focus', 'bars', 'disc', 'torn', 'brush', 'petals', 'snow'];
 // 面板上：常用的几样露在外头，其余收在「更多」里。掷的时候一样都不用后者
@@ -135,6 +136,8 @@ function blindCompose(st, S, pal, fonts, mk, text, hero, word, bl, whole, sd, lo
       const boxes = B.layers.filter(l => ['body', 'meta'].includes(l.role) || l.body).flatMap(l => l.ops.map(op => blindOpRect(B, op))).filter(Boolean);
       B.hit = (px, py, rr) => boxes.some(q => px > q.x - rr && px < q.x + q.w + rr && py > q.y - rr && py < q.y + q.h + rr);
       const fxNames = blindPickFx(B, bRng(sd.fx), bl, c, look);
+      // 人点的效果能落在哪：跟 blindPickFx 里「人自己点过」那一支同一个条件。面板拿它把用不上的那几颗变灰
+      const fxCan = B_FX_ORDER.filter(f => B.layers.some(l => l.role === 'hero' && !l.twin && !l.mask && !l.tex && (!l.body || B_FX_BODY.includes(f))));
       // 🔒 图形和线条一件都不掷，人想要自己添。例外只有玻璃那几片 —— 它们是「局部模糊」，不是图形
       const rp = v2 ? bRng(bSub(sd.post, 31)) : bRng(sd.post);
       B.items = bl.items || [];
@@ -153,7 +156,7 @@ function blindCompose(st, S, pal, fonts, mk, text, hero, word, bl, whole, sd, lo
       // 长文滤掉那些糊字的修图之后，别落得光秃秃的：补一层轻的空气
       if (!bl.post && still && look.id !== 'flat' && !ps.some(q => B_LONG_POST.includes(q)) && rq.rnd() < .55) ps = [rq.P(['soft', 'soft', 'film', 'matte', 'multiply'])];
       B.post = B_POST_ORDER.filter(q => ps.includes(q) && (bl.post || !c.calm || c.calm.includes(q)) && (bl.post || !(long || c.long) || B_LONG_POST.includes(q)));
-      return { B, comp: c.id, fxNames, turn: k, room: { mode, A: A0, W: B.W } };
+      return { B, comp: c.id, fxNames, fxCan, turn: k, room: { mode, A: A0, W: B.W } };
     }
   }
   return null;
@@ -400,7 +403,9 @@ function bLerp(after, before, k){
   x.globalAlpha = k; x.drawImage(after, 0, 0); x.globalCompositeOperation = 'lighter'; x.globalAlpha = 1 - k; x.drawImage(before, 0, 0);
   x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1; return c;
 }
-const B_POST_WHOLE = ['negate', 'subtitle'];      // 反色掺一半就是一张灰，字幕要么有要么没有：这两样不分浓淡
+const B_POST_WHOLE = ['negate', 'subtitle'];
+// 某一样效果 / 修图眼下多浓：它自己调过就听自己的，没调过听老的那根总的，都没有就是满的
+const blindAmtOf = (amt, kind, id) => { const v = (((amt || {}).by || {})[kind] || {})[id]; return v !== undefined ? v : amt && amt[kind] !== undefined ? amt[kind] : 1; };      // 反色掺一半就是一张灰，字幕要么有要么没有：这两样不分浓淡
 // 读的字里最小的有多大（按 1080 宽算）：磨砂看它收着点
 const blindSmall = B => Math.min(999, ...B.layers.filter(l => l.role === 'body' || l.body).flatMap(l => l.ops.filter(o => o.k !== 'r' && o.s).map(o => o.cell ? Math.min(...o.cell) : o.s))) / B.u;
 // 只问这颗种子的气氛，不排版（重掷的时候先看一眼，一样就不必排）
@@ -412,7 +417,7 @@ function blindAir(st, bl){
 function renderBlind(canvas, st, plan, idx){
   const { blind, W, H } = plan;
   if (idx > 0) return renderPage(canvas, blind.innerSt, blind.inner, idx - 1);
-  const { B, pal, sd } = blind, ctx = canvas.getContext('2d'), cache = new Map(), amt = { fx: 1, post: 1, ...((st.blind || {}).amt || {}) };
+  const { B, pal, sd } = blind, ctx = canvas.getContext('2d'), cache = new Map(), amt = (st.blind || {}).amt || {};
   if (canvas.width !== W * DPR || canvas.height !== H * DPR){ canvas.width = W * DPR; canvas.height = H * DPR; }      // 尺寸没变就别重新要一块
   else if (ctx.reset) ctx.reset();      // 连上一张留下的笔（平滑、线帽、字距）一起清，不然同一张重画两遍会差一点点
   else { ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'low'; ctx.lineCap = 'butt'; ctx.lineJoin = 'miter'; ctx.miterLimit = 10; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.clearRect(0, 0, canvas.width, canvas.height); }
@@ -445,9 +450,12 @@ function renderBlind(canvas, st, plan, idx){
       for (let k = -1; k * p < (vert ? W : H) + p; k++){ const a = (k + (inv ? 0 : duty)) * p * DPR, n = p * (inv ? duty : 1 - duty) * DPR; vert ? z.fillRect(a, 0, n, H * DPR) : z.fillRect(0, a, W * DPR, n); }
       z.globalCompositeOperation = 'source-over';
     }
-    const kf = l.own ? 1 : amt.fx, plain = kf < 1 && l.fx.length ? bCopy(cv) : null;
-    if (kf > 0) l.fx.forEach((f, k) => { const out = BLIND_FX[f](cv, env(i * 16 + k), l); if (out !== cv){ bFree(cv); cv = out; } });
-    if (plain){ if (kf > 0){ const q = bLerp(cv, plain, kf); bFree(cv); cv = q; } bFree(plain); }
+    // 一样一样过，每一样按它自己的浓度掺回过之前的样子（一样淡了，别的不跟着淡）
+    l.fx.forEach((f, k) => {
+      const kf = l.own ? 1 : blindAmtOf(amt, 'fx', f); if (kf <= 0) return;
+      const plain = kf < 1 ? bCopy(cv) : null, out = BLIND_FX[f](cv, env(i * 16 + k), l); if (out !== cv){ bFree(cv); cv = out; }
+      if (plain){ const q = bLerp(cv, plain, kf); bFree(cv); bFree(plain); cv = q; }
+    });
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(cv, 0, 0); bFree(cv);
     ctx.restore();
   });
@@ -459,7 +467,7 @@ function renderBlind(canvas, st, plan, idx){
   // 修图：整张排好了再过一遍
   // （透明底时，会整张铺颜色的那几种就不过了）
   B.post.filter(p => !B.bare || ['gauss', 'defocus', 'swirl', 'matte', 'reeded'].includes(p)).forEach(p => {
-    const k = B_POST_WHOLE.includes(p) ? 1 : amt.post; if (k <= 0) return;
+    const k = B_POST_WHOLE.includes(p) ? 1 : blindAmtOf(amt, 'post', p); if (k <= 0) return;
     const was = k < 1 && p !== 'matte' ? bCopy(canvas) : null;
     BLIND_POST[p](canvas, { ...env(700 + B_POST_ORDER.indexOf(p)), full: B.layers.some(l => l.role === 'hero' && l.read), fonts: B.fonts, subtitle: B.hero ? B.hero.t : '', k, small: blindSmall(B) });
     if (was){ const q = bLerp(canvas, was, k), y = canvas.getContext('2d'); y.setTransform(1, 0, 0, 1, 0, 0); y.globalAlpha = 1; y.globalCompositeOperation = 'copy'; y.drawImage(q, 0, 0); y.globalCompositeOperation = 'source-over'; bFree(q); bFree(was); }
