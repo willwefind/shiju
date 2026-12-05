@@ -53,6 +53,7 @@ Claude、ChatGPT、小红书、任何网页都能用。
 - **纯色纸，颜色自己调。** 「纸」里多了一排纯色，现成八样；取色器拖到哪纸就跟到哪，喜欢就存下来。→ [纸](#纸)
 - **素材包可以好几包并排放。** 导新包不会再把旧包顶掉；每包能单独删；同一包出了新版再导一次就换新。
 - **酒馆、iPhone 上导包存得下了。** 包改存在那个网站的 IndexedDB 里，早先塞在 localStorage 里的会自己搬过去，一套不丢。
+- **信纸第二包**：水墨、波普、珠光、油画……20 套，单独下载 → [letterpaper-2.pack.json](https://github.com/willwefind/shiju/releases/download/papers-2/letterpaper-2.pack.json)。→ [信纸 · 第二包](#信纸--第二包)
 - **只有竖版的纸，横着用时自己转 90°**，四角的花样不会被裁掉。`tools/make-pack.py` 也跟着改：只给一个方向就记一句「转」，不多存一张图。
 
 ### 0.20.1（2026-12-05）
@@ -402,6 +403,8 @@ Claude、ChatGPT、小红书、任何网页都能用。
 
 仓里**已经带了一个现成的包**：`papers/letterpaper-20sets.pack.json`，20 套 40 张，
 下载下来直接导即可 —— 见下面[「随仓带的 20 套信纸」](#随仓带的-20-套信纸)。
+还有**第二包**（水墨、波普、珠光、油画……20 套），不进仓库，想要再下：
+[letterpaper-2.pack.json](https://github.com/willwefind/shiju/releases/download/papers-2/letterpaper-2.pack.json) —— 见[「信纸 · 第二包」](#信纸--第二包)。
 用 [`tools/make-pack.py`](tools/make-pack.py) 也可以把自己的一堆图打成包。
 
 ![素材包](docs/img/03-纸-素材包.webp)
@@ -948,6 +951,23 @@ Safari 这套的卡点和电脑不一样，按这个顺序查：
 而「裁子集当网页字体」又比「分发原档」多需要一层授权。里面也点名了两款要特别注意的字体。
 
 ---
+
+## 信纸 · 第二包
+
+**20 套，单独下载，想要再导**：[letterpaper-2.pack.json](https://github.com/willwefind/shiju/releases/download/papers-2/letterpaper-2.pack.json)（7MB，[发布页](https://github.com/willwefind/shiju/releases/tag/papers-2)有预览图）。
+下载下来 → 面板 → **纸** → **＋包** → 选它。要拾句 **0.21.0 以上**：能跟随仓那 20 套并排放着，各删各的
+（更早的版本导它会把旧包顶掉，先更新再导）。
+
+| | |
+|---|---|
+| **水墨** | 墨云 · 旧笺 · 远山 · 晕墨 |
+| **波普** | 红日 · 闪电 · 方块 · 圆环 |
+| **珠光** | 珠光 · 贝母 · 欧泊 · 缎光 |
+| **油画** | 粉云 · 厚涂 · 薄暮 · 印象 |
+| **别的** | 丝绒 · 霜玻 · 草纤 · 手抄纸 |
+
+都是竖版原图，横着排的时候拾句自己把纸转 90°，四角的花样不会被裁掉。
+波普那几张四角是满的，出处、日期压在花样上不好认的话，可以把它们关掉或者换个墨色。
 
 ## 随仓带的 20 套信纸
 
