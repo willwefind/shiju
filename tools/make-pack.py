@@ -4,9 +4,17 @@
 
     python make-pack.py <图片目录> [输出.json]
 
+可选：图片目录里放一个 names.json，给包和每一套起名字：
+    { "id": "sol-01", "name": "包的名字",
+      "sets": { "文件名（不带扩展名）": { "key": "sol-ink1", "cn": "墨云", "en": "ink cloud" } } }
+  · id 是这一包的身份证：同一个 id 再导一次＝整包换新，不会叠出两份。不写就用 name。
+  · key 要跟别的包都不一样（加个前缀最省事），不写就用文件名。
+
 规则：
   · 竖版和横版**成对**：文件名里带 portrait / 竖 的算竖版，带 landscape / 横 的算横版，
-    去掉这些词之后名字相同的两张，算作同一套。只有一张也行，另一个方向会用它顶上。
+    去掉这些词之后名字相同的两张，算作同一套。只有一张也行：记一句 "turn"，
+    拾句（0.21 起）用到另一个方向时自己把它转 90°，不多存一张图。
+    更早的拾句不认 turn，会退回原样居中裁一块 —— 四角的花样会被裁掉，但不会坏。
   · 竖版建议 2160×2700（4:5），横版 2700×2160（5:4）—— 拾句的卡片就是这个尺寸，
     对上了一个像素都不用裁。
   · 输出的图统一转成 WebP，默认 q88。这种平色带纹理的纸压得极狠
@@ -37,12 +45,18 @@ def clean(s):
     return re.sub(r'[_\-\s]{2,}', '_', s).strip('_- ').strip() or 'paper'
 
 
-def encode(path):
-    im = Image.open(path).convert('RGB')
+def webp(im):
     buf = io.BytesIO()
     im.save(buf, 'WEBP', quality=QUALITY, method=6)
+    return 'data:image/webp;base64,' + base64.b64encode(buf.getvalue()).decode()
+
+
+def encode(path):
+    im = Image.open(path).convert('RGB')
     mean = [round(sum(c) / len(c)) for c in zip(*im.resize((32, 32)).getdata())]
-    return 'data:image/webp;base64,' + base64.b64encode(buf.getvalue()).decode(), mean, im.size
+    out = (webp(im), mean, im.size)
+    im.close()
+    return out
 
 
 def main():
@@ -56,24 +70,37 @@ def main():
              if f.lower().endswith(('.png', '.jpg', '.jpeg', '.webp', '.bmp'))]
     if not files:
         sys.exit(f'{src} 里没找到图片')
+    meta = {}
+    if os.path.exists(os.path.join(src, 'names.json')):
+        with open(os.path.join(src, 'names.json'), encoding='utf-8') as fh:
+            meta = json.load(fh)
+    names = meta.get('sets', {})
+
+    # 先认一遍：哪几套只有一个方向（那一张要多转一份出来）
+    seen = {}
+    for f in files:
+        stem = re.sub(r'\d{3,4}x\d{3,4}', '', os.path.splitext(f)[0])   # 去掉尺寸后缀
+        kind, base = classify(stem)
+        seen.setdefault(clean(base), set()).add(kind or 'portrait')
 
     sets = {}
     for f in files:
-        stem = os.path.splitext(f)[0]
-        stem = re.sub(r'\d{3,4}x\d{3,4}', '', stem)          # 去掉尺寸后缀
+        stem0 = os.path.splitext(f)[0]
+        stem = re.sub(r'\d{3,4}x\d{3,4}', '', stem0)
         kind, base = classify(stem)
-        key = clean(base)
+        kind, key0 = kind or 'portrait', clean(base)
+        nm = names.get(stem0, names.get(key0, {}))
+        key = nm.get('key', key0)
+        lone = len(seen[key0]) == 1
         data, mean, size = encode(os.path.join(src, f))
-        rec = sets.setdefault(key, {'key': key, 'cn': key[:8], 'en': key, 'group': 'custom'})
-        rec[kind or 'portrait'] = data
+        rec = sets.setdefault(key, {'key': key, 'cn': nm.get('cn', key[:8]), 'en': nm.get('en', key), 'group': nm.get('group', 'custom')})
+        rec[kind] = data
+        if lone: rec['turn'] = 'landscape' if kind == 'portrait' else 'portrait'      # 缺的那个方向：拿这张转 90°
         rec['mean'] = mean
-        print(f'  {f}  {size[0]}×{size[1]}  →  {key} / {kind or "portrait（未标方向）"}', file=out)
+        print(f'  {f}  {size[0]}×{size[1]}  →  {key} / {kind}{"（另一向转 90°）" if lone else ""}', file=out)
 
-    for r in sets.values():                                   # 缺哪个方向就用另一个顶上
-        r.setdefault('portrait', r.get('landscape'))
-        r.setdefault('landscape', r.get('portrait'))
-
-    pack = {'version': 1, 'name': os.path.basename(os.path.abspath(src)),
+    name = meta.get('name') or os.path.basename(os.path.abspath(src))
+    pack = {'version': 1, 'id': meta.get('id') or name, 'name': name,
             'sets': list(sets.values())}
     with open(dst, 'w', encoding='utf-8') as fh:
         json.dump(pack, fh, ensure_ascii=False, separators=(',', ':'))

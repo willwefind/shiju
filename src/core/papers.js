@@ -1,8 +1,9 @@
 // ════════════════════════════════════════════════════════════════════
 //  3. 纸：内置的全部用代码生成，不带素材；用户自己的纸另存
 // ════════════════════════════════════════════════════════════════════
-// 核心边界：这一层允许摸的外部名字只有 cfg/setCfg 和 PLATFORM
-// （myPaper/packs 读 cfg，installPack 写 setCfg('packs')；造图走 PLATFORM.image）。
+// 核心边界：这一层允许摸的外部名字只有 cfg/setCfg、PLATFORM 和存储层的 packDb*
+// （myPaper 读 cfg；素材包存哪由存储层说了算；造图走 PLATFORM.image）。
+// 纸的 id：内置的（rice…）、pk:素材包、my:自己导的图，或者直接是一个颜色 #rrggbb（纯色纸）。
 // wash = 三层云斑的强度。给大了纸会花成做旧咖啡渍，深色纸尤其敏感，所以逐种调。
 const PAPERS = {
   rice : { name:'宣纸', base:'#f7f5f0', fiber:'rgba(120,105,80,.28)', fibers:240, grain:8, wash:[.15,.11,.09] },
@@ -12,6 +13,12 @@ const PAPERS = {
   // flat = 一点纹理都不加。纯黑就该是纯黑，加了云斑和草屑反而脏。
   black: { name:'纯黑', base:'#000000', flat:true },
 };
+
+// 纯色纸：纸的 id 就是那个颜色
+const isSolid = id => typeof id === 'string' && /^#[0-9a-f]{6}$/i.test(id);
+// 面板上现成摆着的几样纯色（名字在词典里：paper.solid_<名>）。别的颜色用取色器调
+const SOLID_PRESETS = [['#ffffff', 'white'], ['#f6f1e7', 'ivory'], ['#e8e6e1', 'mist'], ['#f3e1e1', 'blush'],
+                       ['#dfe7ee', 'sky'], ['#e2eadf', 'sage'], ['#1f2a40', 'navy'], ['#5b2230', 'wine']];
 
 function mulberry32(a){ return function(){ a|=0; a=a+0x6D2B79F5|0; let t=Math.imul(a^a>>>15,1|a); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
 
@@ -32,7 +39,7 @@ function makePaper(kind, w, h, seedShift){
   const key = `${kind}:${w}x${h}:${seedShift || 0}`;
   if (paperCache.has(key)) return paperCache.get(key);
   if (paperCache.size > 24) paperCache.clear();          // 多页 × 多尺寸，别无限涨
-  const spec = PAPERS[kind] || PAPERS.rice;
+  const spec = isSolid(kind) ? { base: kind, flat: true } : (PAPERS[kind] || PAPERS.rice);
   // 每一页的纸纹都不一样（真的一叠纸就是这样），但同一页每次重画都一样
   const rnd = mulberry32(0x5E1F + kind.length*977 + kind.charCodeAt(0)*13 + (seedShift || 0)*7919);
   const cv = PLATFORM.canvas(w, h);
@@ -109,9 +116,45 @@ function myPaper(id){
 }
 
 // ── 素材包：横竖成对，按当前版式自动取对应那张 ──────────────────────
-// 3MB 的图不塞进脚本本体（脚本会被注入到你打开的每一个网页），
-// 而是导入一次进 GM 存储 —— GM 存储是跨网站共享的，导完就等于常驻在插件里。
-let _packs = null;
+// 3MB 的图不塞进脚本本体（脚本会被注入到你打开的每一个网页），而是导入一次存起来：
+//   有油猴存储 → 存油猴（跨网站共享，导完就等于常驻在插件里）
+//   没有（酒馆、iPhone）→ 存这个网站的 IndexedDB（localStorage 只有 5MB，一包都未必塞得下）
+// 一包一包地并存：每一套记着自己是哪一包的（pack / packName），同一包再导一次＝整包换新，
+// 别的包一动不动。🔒 以前导新包会把旧的整个顶掉，还不吭声 —— 人的东西不能被这样清掉。
+let _packs = null, _stored = null, _loading = null;
+const packListeners = new Set();
+const onPacks = fn => { packListeners.add(fn); return () => packListeners.delete(fn); };
+function packsChanged(){ _packs = null; packImgs.clear(); meanCache.clear(); for (const fn of packListeners) try { fn(); } catch {} }
+// 存着的那些。IndexedDB 是异步的：还没读出来的时候先拿 localStorage 里早先存的垫着
+function storedPacks(){
+  if (_stored) return _stored;
+  _stored = cfg('packs') || [];
+  if (PACK_IDB) packsLoad();
+  return _stored;
+}
+function packsLoad(){
+  if (_loading) return _loading;
+  if (!PACK_IDB){ storedPacks(); return (_loading = Promise.resolve(_stored)); }
+  const legacy = cfg('packs') || [];
+  if (!_stored) _stored = legacy;
+  return (_loading = packDbGet().then(v => {
+    const have = Array.isArray(v) ? v : [];
+    _stored = have.concat(legacy.filter(s => !have.some(x => x.key === s.key)));
+    // 搬家：早先塞在 localStorage 里的，挪进 IndexedDB，腾出 localStorage 给设置
+    if (legacy.length) packDbPut(_stored).then(() => setCfg('packs', null)).catch(() => {});
+    packsChanged();
+    return _stored;
+  }).catch(() => _stored));
+}
+// 存下来。返回存没存住：存不住也先留在内存里，这次照样能用
+async function packsSave(list){
+  _stored = list;
+  if (PACK_IDB){
+    try { await packDbPut(list); if (cfg('packs')) setCfg('packs', null); return true; }
+    catch (e){ console.warn('[拾句] 素材包存不进 IndexedDB：', e && e.message); }
+  }
+  return setCfg('packs', list);
+}
 // 嵌入方登记的「URL 素材包」：图是页面同源的静态文件（比如阅读器 vendor 下的
 // 40 张 webp），不进存储、不占配额，选纸那一刻浏览器才去取。与存储包并列出现；
 // key 撞了存储包优先（packSet 找先出现的）。重复登记 = 整体替换，幂等。
@@ -122,14 +165,35 @@ function registerUrlPack(sets){
   _packs = null; packImgs.clear(); meanCache.clear();
   return _urlPacks.length;
 }
-const packs = () => (_packs || (_packs = (cfg('packs') || []).concat(_urlPacks)));
+const packs = () => (_packs || (_packs = storedPacks().concat(_urlPacks)));
+// 按包分好：[{ id, name, sets, url }]。早先导的没记包名，归成一包（id 为空）
+function packGroups(){
+  const out = [], by = new Map();
+  for (const s of storedPacks()){
+    const id = s.pack || '';
+    if (!by.has(id)){ const g = { id, name: s.packName || '', sets: [], url: false }; by.set(id, g); out.push(g); }
+    by.get(id).sets.push(s);
+  }
+  if (_urlPacks.length) out.push({ id: '', name: '', sets: _urlPacks, url: true });
+  return out;
+}
+async function removePack(id){
+  await packsLoad();
+  const next = storedPacks().filter(s => (s.pack || '') !== id), n = storedPacks().length - next.length;
+  removePack.persisted = await packsSave(next);
+  packsChanged();
+  return n;
+}
 const packSet = key => packs().find(s => s.key === key);
 const packImgs = new Map();
 function packImg(key, orient){
   const id = key + ':' + orient;
   if (packImgs.has(id)) return packImgs.get(id);
   const s = packSet(key); if (!s) return null;
-  const img = PLATFORM.image(); img.src = s[orient] || s.portrait;
+  const img = PLATFORM.image();
+  // 只给了一个方向、写着 turn 的：另一个方向拿它转 90°（画的时候转，不多存一张）
+  if (!s[orient] && s.turn === orient){ img._turn = true; img.src = s[orient === 'landscape' ? 'portrait' : 'landscape']; }
+  else img.src = s[orient] || s.portrait || s.landscape;
   packImgs.set(id, img);
   return img;
 }
@@ -153,6 +217,8 @@ function paperMeanRaw(paperId){
       const cx = c.getContext('2d'); cx.drawImage(img, 0, 0, 1, 1);
       const d = cx.getImageData(0, 0, 1, 1).data; rgb = [d[0], d[1], d[2]];
     } else return rgb;                       // 还没解码完，先别记进缓存
+  } else if (isSolid(paperId)){
+    rgb = hex2rgb(paperId);
   } else if (PAPERS[paperId]){
     rgb = hex2rgb(PAPERS[paperId].base);
   }
@@ -162,6 +228,11 @@ function paperMeanRaw(paperId){
 function drawCover(ctx, src, w, h){
   const sw = src.width || src.naturalWidth, sh = src.height || src.naturalHeight;
   if (!sw || !sh) return false;
+  if (src._turn){      // 转 90° 铺满：转过去以后宽高对调
+    const s = Math.max(w/sh, h/sw);
+    ctx.save(); ctx.translate(w/2, h/2); ctx.rotate(Math.PI/2); ctx.drawImage(src, -sw*s/2, -sh*s/2, sw*s, sh*s); ctx.restore();
+    return true;
+  }
   const s = Math.max(w/sw, h/sh);
   ctx.drawImage(src, (w - sw*s)/2, (h - sh*s)/2, sw*s, sh*s);
   return true;
@@ -175,13 +246,17 @@ function drawCover(ctx, src, w, h){
 //    服务端（MCP）没人点纸，只在真要画的那一刻取一张，所以让它能关掉。
 async function installPack(text, opt = {}){
   const data = JSON.parse(text);
-  const sets = (data.sets || []).filter(s => s.key && (s.portrait || s.landscape));
+  const id = String(data.id || data.name || 'pack').slice(0, 80), name = String(data.name || id).slice(0, 60);
+  const sets = (data.sets || []).filter(s => s && s.key && (s.portrait || s.landscape)).map(s => ({ ...s, pack: id, packName: name }));
   if (!sets.length) throw new Error('这个文件里没有可用的信纸');
-  // 先把这一份记在内存里，再谈存不存得下 —— 存不下（localStorage 只有 ~5MB）也不该
-  // 让刚导进来的纸当场消失。存不下的话回头告诉用户「这次能用，下次还得再导」。
-  const kept = setCfg('packs', sets);
-  _packs = null; packImgs.clear(); meanCache.clear();   // 重算合并视图（存储包 + URL 包）
-  installPack.persisted = kept;
+  // 并进去：同一包的旧版整包拿掉，别的包里撞了 key 的那几套让给新的，其余都留着
+  await packsLoad();
+  const keys = new Set(sets.map(s => s.key));
+  const next = storedPacks().filter(s => (s.pack || '') !== id && !keys.has(s.key)).concat(sets);
+  // 先把这一份记在内存里，再谈存不存得下 —— 存不下也不该让刚导进来的纸当场消失。
+  // 存不下的话回头告诉用户「这次能用，下次还得再导」。
+  installPack.persisted = await packsSave(next); installPack.packName = name;
+  packsChanged();                                         // 重算合并视图（存储包 + URL 包）
   // 等图真的解码完再说「装好了」，不然点开一张纸是白的
   if (opt.warm !== false)
     await Promise.all(sets.flatMap(s => ['portrait','landscape'].map(o => new Promise(r => {

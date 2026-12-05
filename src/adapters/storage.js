@@ -26,3 +26,22 @@ const setCfg = (k, v) => {
   } catch (e) { console.warn('[拾句] 存不下设置：', e.message); return false; }
 };
 
+
+// 素材包的去处：有油猴存储就跟设置放一起（跨网站共享）；没有就放这个网站的 IndexedDB。
+// 整份存成一条（几十套，一次读一次写，比一套一条省事，也不会存一半）。
+const PACK_IDB = !hasGM && typeof indexedDB !== 'undefined';
+function packDb(mode, fn){
+  return new Promise((res, rej) => {
+    let rq; try { rq = indexedDB.open('shiju-packs', 1); } catch (e){ rej(e); return; }
+    rq.onupgradeneeded = () => rq.result.createObjectStore('kv');
+    rq.onerror = () => rej(rq.error); rq.onblocked = () => rej(new Error('blocked'));
+    rq.onsuccess = () => {
+      const db = rq.result; let tx, out;
+      try { tx = db.transaction('kv', mode); out = fn(tx.objectStore('kv')); } catch (e){ db.close(); rej(e); return; }
+      tx.oncomplete = () => { db.close(); res(out && out.result); };
+      tx.onerror = tx.onabort = () => { db.close(); rej(tx.error || new Error('abort')); };
+    };
+  });
+}
+const packDbGet = () => packDb('readonly', s => s.get('packs'));
+const packDbPut = list => packDb('readwrite', s => s.put(list, 'packs'));

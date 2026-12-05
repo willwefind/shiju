@@ -57,6 +57,10 @@ input[type=text]:disabled{opacity:.5}
 .pane.on{display:block}
 /* 纸：直接看缩略图，比看名字快得多 */
 .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.pkh{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:10px 0 5px;font-size:11px;color:var(--dim)}
+.pkh span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pkh button{flex:none;border:0;background:none;color:var(--dim);font-size:11px;cursor:pointer;padding:2px 0;text-decoration:underline;text-underline-offset:2px}
+.pkh button:hover{color:var(--fg)}
 .sw3{position:relative;aspect-ratio:4/5;border-radius:3px;overflow:hidden;padding:0;
      border:1px solid var(--line);background:var(--btn);cursor:pointer}
 .sw3 img,.sw3 canvas{width:100%;height:100%;object-fit:cover;display:block}
@@ -267,7 +271,14 @@ function openPanel(text, init = {}){
 
         <div class="pane" data-p="paper"><div id="paperHome"><div id="paperBox">
           <div class="sub">${t('paper.builtin')}</div><div class="grid" id="paperBuiltin"></div>
-          <div class="sub" id="packHd">${t('paper.pack')}</div><div class="grid" id="paperPack"></div>
+          <div class="sub">${t('paper.solid')}</div><div class="grid" id="paperSolid"></div>
+          <div class="fs" style="margin-top:6px">
+            <input type="color" id="pc" aria-label="${t('paper.solid')}" title="${t('paper.solidHint')}">
+            <input type="text" id="pcn" placeholder="${t('ink.namePh')}" maxlength="24" style="flex:1;padding:5px 7px;font-size:12px">
+            <button id="pcSave" style="padding:6px 9px;border:1px solid var(--line);
+                    background:var(--btn);color:var(--fg);border-radius:4px;cursor:pointer;font-size:12px">${t('act.store')}</button>
+          </div>
+          <div class="sub" id="packHd">${t('paper.pack')}</div><div id="paperPack"></div>
           <div class="sub">${t('paper.mine')}</div><div class="grid" id="paperMine"></div>
           <label>${t('paper.bright')}</label>
           <div class="fs"><input type="range" id="pl" min="-50" max="50" step="1">
@@ -679,8 +690,8 @@ function openPanel(text, init = {}){
   }
 
   function buildPapers(){
-    const bi = q('#paperBuiltin'), pk = q('#paperPack'), mine = q('#paperMine');
-    bi.textContent = ''; pk.textContent = ''; mine.textContent = '';
+    const bi = q('#paperBuiltin'), pk = q('#paperPack'), mine = q('#paperMine'), so = q('#paperSolid');
+    bi.textContent = ''; pk.textContent = ''; mine.textContent = ''; so.textContent = '';
 
     for (const [k, v] of Object.entries(PAPERS)){
       const c = document.createElement('canvas'); c.width = 72; c.height = 90;
@@ -688,14 +699,53 @@ function openPanel(text, init = {}){
       bi.append(paperTile(k, tName('paper', k, v.name), c));
     }
 
-    const ps = packs();
-    q('#packHd').textContent = ps.length ? t('paper.pack') : t('paper.packEmpty');
-    for (const s of ps){
-      const im = document.createElement('img');
-      im.src = s.portrait || s.landscape; im.loading = 'lazy';
-      pk.append(paperTile('pk:' + s.key, s.cn || s.en, im,
-                          t('paper.packTileTitle', { name: s.cn || s.en,
-                            group: s.group === 'bold' ? t('paper.groupBold') : t('paper.groupSoft') })));
+    // 纯色：几样常用的 + 自己存的。纸的 id 就是颜色本身，删了存的色，正用着的纸也不会丢
+    const swatch = c => { const v = document.createElement('canvas'); v.width = 72; v.height = 90; const x = v.getContext('2d'); x.fillStyle = c; x.fillRect(0, 0, 72, 90); return v; };
+    for (const [c, k] of SOLID_PRESETS) so.append(paperTile(c, t('paper.solid_' + k), swatch(c)));
+    for (const p of cfg('myPaperColors') || []){
+      const b = paperTile(p.c, p.name, swatch(p.c), t('tip.renameDelete'));
+      b.ondblclick = e => {
+        e.preventDefault(); e.stopPropagation();
+        const v = prompt(t('paper.renamePrompt'), p.name); if (v === null) return;
+        const name = v.trim().slice(0, 24) || p.name;
+        setCfg('myPaperColors', (cfg('myPaperColors') || []).map(x => x.id === p.id ? { ...x, name } : x));
+        buildPapers(); sync();
+      };
+      b.oncontextmenu = e => {
+        e.preventDefault();
+        if (!confirm(t('paper.deleteConfirm', { name: p.name }))) return;
+        setCfg('myPaperColors', (cfg('myPaperColors') || []).filter(x => x.id !== p.id));
+        buildPapers(); sync();
+      };
+      so.append(b);
+    }
+
+    // 素材包：一包一组，各自能删
+    const gs = packGroups();
+    q('#packHd').textContent = gs.length ? t('paper.pack') : t('paper.packEmpty');
+    for (const g of gs){
+      const name = g.url ? t('paper.packUrl') : g.name || t('paper.packOld');
+      const hd = document.createElement('div'), nm = document.createElement('span'), grid = document.createElement('div');
+      hd.className = 'pkh'; nm.textContent = name + ' · ' + t('paper.packCount', { n: g.sets.length }); hd.append(nm); grid.className = 'grid';
+      if (!g.url){
+        const x = document.createElement('button'); x.textContent = t('paper.packDel');
+        x.onclick = async () => {
+          if (!confirm(t('paper.packDelConfirm', { name, n: g.sets.length }))) return;
+          const gone = new Set(g.sets.map(s => 'pk:' + s.key));
+          await removePack(g.id);
+          if (gone.has(st.paper)){ st.paper = 'rice'; setCfg('paper', st.paper); }
+          tipEl.textContent = t('paper.packDeleted', { name });
+          buildPapers(); sync(); draw();
+        };
+        hd.append(x);
+      }
+      for (const s of g.sets){
+        const im = document.createElement('img');
+        im.src = s.portrait || s.landscape; im.loading = 'lazy';
+        const label = s.cn || s.en, grp = s.group === 'bold' ? t('paper.groupBold') : s.group === 'soft' ? t('paper.groupSoft') : '';
+        grid.append(paperTile('pk:' + s.key, label, im, grp ? t('paper.packTileTitle', { name: label, group: grp }) : label));
+      }
+      pk.append(hd, grid);
     }
 
     for (const p of cfg('myPapers')){
@@ -758,10 +808,10 @@ function openPanel(text, init = {}){
         const text = await new Promise((res, rej) => {
           const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsText(files[0]);
         });
-        const n = await installPack(text);
+        const n = await installPack(text), name = installPack.packName;
         // 收尾这句必须照事实说 —— 存不下的时候「以后不用再导」就是句谎话
         tipEl.textContent = installPack.persisted
-          ? t('paper.packInstalled', { n })
+          ? t('paper.packInstalled', { n, name })
           : t('paper.packVolatile', { n });
         buildPapers(); sync(); draw();
       } catch (e){ tipEl.textContent = t('paper.packBad', { msg: e.message }); }
@@ -915,14 +965,16 @@ function openPanel(text, init = {}){
     mask.classList.toggle('bare', st.noGround);
     pick.refresh();
     const marks = [['#orient', st.orient], ['#pagesRow', st.pages],
-                   ['#paperBuiltin', st.paper], ['#paperPack', st.paper], ['#paperMine', st.paper],
+                   ['#paperBuiltin', st.paper], ['#paperSolid', st.paper], ['#paperPack', st.paper], ['#paperMine', st.paper],
                    ['#font', st.font], ['#ink', st.ink], ['#weight', st.weight], ['#theme', st.theme],
                    ['#align', st.align], ['#talign', st.titleAlign], ['#vert', st.vertical?'1':'0'], ['#tvert', st.titleVertical?'1':'0'],
                    ['#metaInk', st.metaInk],
                    ['#quoteInk', st.quoteInk],
                    ['#latin', st.latinFont], ['#swTitleFont', st.titleFont], ['#tw', st.titleWeight]];
     for (const [sel, val] of marks)
-      mask.querySelectorAll(sel + ' button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === String(val)));
+      mask.querySelectorAll(sel + ' button[data-v]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === String(val)));
+    // 取色器从眼下这张纸的颜色起步（不是黑的）：想要「比这张再暖一点」直接拖就是
+    const pc = q('#pc'); if (pc && pc !== mask.getRootNode().activeElement) pc.value = isSolid(st.paper) ? st.paper.toLowerCase() : bHex(paperMean(st.paper));
     q('#s').disabled = !st.showSource; q('#sp').disabled = !st.showSource;
     q('#d').disabled = !st.showDate;
     q('#hd').disabled = !st.showHeader;
@@ -961,6 +1013,21 @@ function openPanel(text, init = {}){
     q('#ckn').value = '';
     buildInks(); sync(); draw();
     tipEl.textContent = t('ink.saved', { name, c });
+  };
+  // 纯色纸：拖着取色器纸就跟着变（墨读不出来了才换墨）；存不存随意
+  q('#pc').oninput = e => {
+    st.paper = e.target.value; setCfg('paper', st.paper); ownIt('paper');
+    const swapped = autoInk(); sync(); draw();
+    if (swapped) tipEl.textContent = t('paper.autoInkSwapped', { name: swapped });
+  };
+  q('#pcSave').onclick = () => {
+    const c = q('#pc').value, list = cfg('myPaperColors') || [];
+    const name = (q('#pcn').value || '').trim().slice(0, 24) || t('paper.solidDefault', { n: list.length + 1 });
+    setCfg('myPaperColors', list.concat([{ id: 'pc' + Date.now() + Math.floor(Math.random() * 1e4), name, c }]));
+    st.paper = c; setCfg('paper', c); ownIt('paper'); autoInk();
+    q('#pcn').value = '';
+    buildPapers(); sync(); draw();
+    tipEl.textContent = t('paper.solidSaved', { name });
   };
   q('#il').oninput = e => { st.inkLight   = +e.target.value; setCfg('inkLight',   st.inkLight);   sync(); draw(); };
   q('#pl').oninput = e => { st.paperLight = +e.target.value; setCfg('paperLight', st.paperLight); sync(); draw(); };
@@ -1070,6 +1137,8 @@ function openPanel(text, init = {}){
   try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme); } catch {}
   frame.setMode(st.blind ? 'box' : 'plain');
   buildPapers(); buildFonts(); buildInks(); buildPresets(); sync(); draw();
+  // 素材包在 IndexedDB 里的（酒馆、iPhone）是后读出来的：读完纸单重排、正用着包里的纸就重画
+  const offPacks = onPacks(() => { if (!alive()){ offPacks(); return; } buildPapers(); sync(); draw(); }); packsLoad();
   if (blank && !back) setTimeout(() => { if (alive()) q('#t').focus(); }, 60);   // 空手起稿，光标直接落在内容框
   ensureCustomFonts().then(() => { if (!alive()) return; dropFontProbes(); buildFonts(); sync(); draw(); prewarm(); });
   // 嵌入方捆的字（一款一二十兆）可能这会儿才下完：单子刷新；正拆着盲盒就不动那张脸

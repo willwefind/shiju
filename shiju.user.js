@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         拾句 · 网页摘录成图
 // @namespace    https://github.com/willwefind/shiju
-// @version      0.20.1
+// @version      0.21.0
 // @description  在任意网页上选中一段文字，把它排成纸上的摘录，存到本地。可换纸换字、横竖版、多页拆分。
 // @author       willwefind & Ciel
 // @license      AGPL-3.0
@@ -24,7 +24,7 @@
 /* eslint-disable no-undef */
 (function () {
 'use strict';
-const SHIJU_VERSION = '0.20.1';
+const SHIJU_VERSION = '0.21.0';
 
 // ════════════════════════════════════════════════════════════════════
 //  同一页只许有一份
@@ -108,6 +108,25 @@ const setCfg = (k, v) => {
   } catch (e) { console.warn('[拾句] 存不下设置：', e.message); return false; }
 };
 
+
+// 素材包的去处：有油猴存储就跟设置放一起（跨网站共享）；没有就放这个网站的 IndexedDB。
+// 整份存成一条（几十套，一次读一次写，比一套一条省事，也不会存一半）。
+const PACK_IDB = !hasGM && typeof indexedDB !== 'undefined';
+function packDb(mode, fn){
+  return new Promise((res, rej) => {
+    let rq; try { rq = indexedDB.open('shiju-packs', 1); } catch (e){ rej(e); return; }
+    rq.onupgradeneeded = () => rq.result.createObjectStore('kv');
+    rq.onerror = () => rej(rq.error); rq.onblocked = () => rej(new Error('blocked'));
+    rq.onsuccess = () => {
+      const db = rq.result; let tx, out;
+      try { tx = db.transaction('kv', mode); out = fn(tx.objectStore('kv')); } catch (e){ db.close(); rej(e); return; }
+      tx.oncomplete = () => { db.close(); res(out && out.result); };
+      tx.onerror = tx.onabort = () => { db.close(); rej(tx.error || new Error('abort')); };
+    };
+  });
+}
+const packDbGet = () => packDb('readonly', s => s.get('packs'));
+const packDbPut = list => packDb('readwrite', s => s.put(list, 'packs'));
 // 一次性迁移：标题字号从「正文的百分比」改成绝对像素。
 // 🔴 两种表示法并存必然对不上（同一件事写两套算法），所以迁完就把 titleScale 彻底扔掉，
 //    代码里再也不认这个键。存下来的版式也一起迁，不然老版式一点就丢标题字号。
@@ -409,8 +428,9 @@ async function ensureUrlFont(family, url){
 // ════════════════════════════════════════════════════════════════════
 //  3. 纸：内置的全部用代码生成，不带素材；用户自己的纸另存
 // ════════════════════════════════════════════════════════════════════
-// 核心边界：这一层允许摸的外部名字只有 cfg/setCfg 和 PLATFORM
-// （myPaper/packs 读 cfg，installPack 写 setCfg('packs')；造图走 PLATFORM.image）。
+// 核心边界：这一层允许摸的外部名字只有 cfg/setCfg、PLATFORM 和存储层的 packDb*
+// （myPaper 读 cfg；素材包存哪由存储层说了算；造图走 PLATFORM.image）。
+// 纸的 id：内置的（rice…）、pk:素材包、my:自己导的图，或者直接是一个颜色 #rrggbb（纯色纸）。
 // wash = 三层云斑的强度。给大了纸会花成做旧咖啡渍，深色纸尤其敏感，所以逐种调。
 const PAPERS = {
   rice : { name:'宣纸', base:'#f7f5f0', fiber:'rgba(120,105,80,.28)', fibers:240, grain:8, wash:[.15,.11,.09] },
@@ -420,6 +440,12 @@ const PAPERS = {
   // flat = 一点纹理都不加。纯黑就该是纯黑，加了云斑和草屑反而脏。
   black: { name:'纯黑', base:'#000000', flat:true },
 };
+
+// 纯色纸：纸的 id 就是那个颜色
+const isSolid = id => typeof id === 'string' && /^#[0-9a-f]{6}$/i.test(id);
+// 面板上现成摆着的几样纯色（名字在词典里：paper.solid_<名>）。别的颜色用取色器调
+const SOLID_PRESETS = [['#ffffff', 'white'], ['#f6f1e7', 'ivory'], ['#e8e6e1', 'mist'], ['#f3e1e1', 'blush'],
+                       ['#dfe7ee', 'sky'], ['#e2eadf', 'sage'], ['#1f2a40', 'navy'], ['#5b2230', 'wine']];
 
 function mulberry32(a){ return function(){ a|=0; a=a+0x6D2B79F5|0; let t=Math.imul(a^a>>>15,1|a); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
 
@@ -440,7 +466,7 @@ function makePaper(kind, w, h, seedShift){
   const key = `${kind}:${w}x${h}:${seedShift || 0}`;
   if (paperCache.has(key)) return paperCache.get(key);
   if (paperCache.size > 24) paperCache.clear();          // 多页 × 多尺寸，别无限涨
-  const spec = PAPERS[kind] || PAPERS.rice;
+  const spec = isSolid(kind) ? { base: kind, flat: true } : (PAPERS[kind] || PAPERS.rice);
   // 每一页的纸纹都不一样（真的一叠纸就是这样），但同一页每次重画都一样
   const rnd = mulberry32(0x5E1F + kind.length*977 + kind.charCodeAt(0)*13 + (seedShift || 0)*7919);
   const cv = PLATFORM.canvas(w, h);
@@ -517,9 +543,45 @@ function myPaper(id){
 }
 
 // ── 素材包：横竖成对，按当前版式自动取对应那张 ──────────────────────
-// 3MB 的图不塞进脚本本体（脚本会被注入到你打开的每一个网页），
-// 而是导入一次进 GM 存储 —— GM 存储是跨网站共享的，导完就等于常驻在插件里。
-let _packs = null;
+// 3MB 的图不塞进脚本本体（脚本会被注入到你打开的每一个网页），而是导入一次存起来：
+//   有油猴存储 → 存油猴（跨网站共享，导完就等于常驻在插件里）
+//   没有（酒馆、iPhone）→ 存这个网站的 IndexedDB（localStorage 只有 5MB，一包都未必塞得下）
+// 一包一包地并存：每一套记着自己是哪一包的（pack / packName），同一包再导一次＝整包换新，
+// 别的包一动不动。🔒 以前导新包会把旧的整个顶掉，还不吭声 —— 人的东西不能被这样清掉。
+let _packs = null, _stored = null, _loading = null;
+const packListeners = new Set();
+const onPacks = fn => { packListeners.add(fn); return () => packListeners.delete(fn); };
+function packsChanged(){ _packs = null; packImgs.clear(); meanCache.clear(); for (const fn of packListeners) try { fn(); } catch {} }
+// 存着的那些。IndexedDB 是异步的：还没读出来的时候先拿 localStorage 里早先存的垫着
+function storedPacks(){
+  if (_stored) return _stored;
+  _stored = cfg('packs') || [];
+  if (PACK_IDB) packsLoad();
+  return _stored;
+}
+function packsLoad(){
+  if (_loading) return _loading;
+  if (!PACK_IDB){ storedPacks(); return (_loading = Promise.resolve(_stored)); }
+  const legacy = cfg('packs') || [];
+  if (!_stored) _stored = legacy;
+  return (_loading = packDbGet().then(v => {
+    const have = Array.isArray(v) ? v : [];
+    _stored = have.concat(legacy.filter(s => !have.some(x => x.key === s.key)));
+    // 搬家：早先塞在 localStorage 里的，挪进 IndexedDB，腾出 localStorage 给设置
+    if (legacy.length) packDbPut(_stored).then(() => setCfg('packs', null)).catch(() => {});
+    packsChanged();
+    return _stored;
+  }).catch(() => _stored));
+}
+// 存下来。返回存没存住：存不住也先留在内存里，这次照样能用
+async function packsSave(list){
+  _stored = list;
+  if (PACK_IDB){
+    try { await packDbPut(list); if (cfg('packs')) setCfg('packs', null); return true; }
+    catch (e){ console.warn('[拾句] 素材包存不进 IndexedDB：', e && e.message); }
+  }
+  return setCfg('packs', list);
+}
 // 嵌入方登记的「URL 素材包」：图是页面同源的静态文件（比如阅读器 vendor 下的
 // 40 张 webp），不进存储、不占配额，选纸那一刻浏览器才去取。与存储包并列出现；
 // key 撞了存储包优先（packSet 找先出现的）。重复登记 = 整体替换，幂等。
@@ -530,14 +592,35 @@ function registerUrlPack(sets){
   _packs = null; packImgs.clear(); meanCache.clear();
   return _urlPacks.length;
 }
-const packs = () => (_packs || (_packs = (cfg('packs') || []).concat(_urlPacks)));
+const packs = () => (_packs || (_packs = storedPacks().concat(_urlPacks)));
+// 按包分好：[{ id, name, sets, url }]。早先导的没记包名，归成一包（id 为空）
+function packGroups(){
+  const out = [], by = new Map();
+  for (const s of storedPacks()){
+    const id = s.pack || '';
+    if (!by.has(id)){ const g = { id, name: s.packName || '', sets: [], url: false }; by.set(id, g); out.push(g); }
+    by.get(id).sets.push(s);
+  }
+  if (_urlPacks.length) out.push({ id: '', name: '', sets: _urlPacks, url: true });
+  return out;
+}
+async function removePack(id){
+  await packsLoad();
+  const next = storedPacks().filter(s => (s.pack || '') !== id), n = storedPacks().length - next.length;
+  removePack.persisted = await packsSave(next);
+  packsChanged();
+  return n;
+}
 const packSet = key => packs().find(s => s.key === key);
 const packImgs = new Map();
 function packImg(key, orient){
   const id = key + ':' + orient;
   if (packImgs.has(id)) return packImgs.get(id);
   const s = packSet(key); if (!s) return null;
-  const img = PLATFORM.image(); img.src = s[orient] || s.portrait;
+  const img = PLATFORM.image();
+  // 只给了一个方向、写着 turn 的：另一个方向拿它转 90°（画的时候转，不多存一张）
+  if (!s[orient] && s.turn === orient){ img._turn = true; img.src = s[orient === 'landscape' ? 'portrait' : 'landscape']; }
+  else img.src = s[orient] || s.portrait || s.landscape;
   packImgs.set(id, img);
   return img;
 }
@@ -561,6 +644,8 @@ function paperMeanRaw(paperId){
       const cx = c.getContext('2d'); cx.drawImage(img, 0, 0, 1, 1);
       const d = cx.getImageData(0, 0, 1, 1).data; rgb = [d[0], d[1], d[2]];
     } else return rgb;                       // 还没解码完，先别记进缓存
+  } else if (isSolid(paperId)){
+    rgb = hex2rgb(paperId);
   } else if (PAPERS[paperId]){
     rgb = hex2rgb(PAPERS[paperId].base);
   }
@@ -570,6 +655,11 @@ function paperMeanRaw(paperId){
 function drawCover(ctx, src, w, h){
   const sw = src.width || src.naturalWidth, sh = src.height || src.naturalHeight;
   if (!sw || !sh) return false;
+  if (src._turn){      // 转 90° 铺满：转过去以后宽高对调
+    const s = Math.max(w/sh, h/sw);
+    ctx.save(); ctx.translate(w/2, h/2); ctx.rotate(Math.PI/2); ctx.drawImage(src, -sw*s/2, -sh*s/2, sw*s, sh*s); ctx.restore();
+    return true;
+  }
   const s = Math.max(w/sw, h/sh);
   ctx.drawImage(src, (w - sw*s)/2, (h - sh*s)/2, sw*s, sh*s);
   return true;
@@ -583,13 +673,17 @@ function drawCover(ctx, src, w, h){
 //    服务端（MCP）没人点纸，只在真要画的那一刻取一张，所以让它能关掉。
 async function installPack(text, opt = {}){
   const data = JSON.parse(text);
-  const sets = (data.sets || []).filter(s => s.key && (s.portrait || s.landscape));
+  const id = String(data.id || data.name || 'pack').slice(0, 80), name = String(data.name || id).slice(0, 60);
+  const sets = (data.sets || []).filter(s => s && s.key && (s.portrait || s.landscape)).map(s => ({ ...s, pack: id, packName: name }));
   if (!sets.length) throw new Error('这个文件里没有可用的信纸');
-  // 先把这一份记在内存里，再谈存不存得下 —— 存不下（localStorage 只有 ~5MB）也不该
-  // 让刚导进来的纸当场消失。存不下的话回头告诉用户「这次能用，下次还得再导」。
-  const kept = setCfg('packs', sets);
-  _packs = null; packImgs.clear(); meanCache.clear();   // 重算合并视图（存储包 + URL 包）
-  installPack.persisted = kept;
+  // 并进去：同一包的旧版整包拿掉，别的包里撞了 key 的那几套让给新的，其余都留着
+  await packsLoad();
+  const keys = new Set(sets.map(s => s.key));
+  const next = storedPacks().filter(s => (s.pack || '') !== id && !keys.has(s.key)).concat(sets);
+  // 先把这一份记在内存里，再谈存不存得下 —— 存不下也不该让刚导进来的纸当场消失。
+  // 存不下的话回头告诉用户「这次能用，下次还得再导」。
+  installPack.persisted = await packsSave(next); installPack.packName = name;
+  packsChanged();                                         // 重算合并视图（存储包 + URL 包）
   // 等图真的解码完再说「装好了」，不然点开一张纸是白的
   if (opt.warm !== false)
     await Promise.all(sets.flatMap(s => ['portrait','landscape'].map(o => new Promise(r => {
@@ -5349,7 +5443,11 @@ const STUDIO_I18N = {
     'paper.addTile': '＋',
     'paper.addTileTitle': '把你自己的信纸图丢进来',
     'paper.addPack': '＋包',
-    'paper.addPackTitle': '导入信纸素材包（.json），导一次就常驻，所有网站通用',
+    'paper.addPackTitle': '导入信纸素材包（.json）。导一次就常驻；好几包可以并排放着，各删各的',
+    'paper.solid': '纯色', 'paper.solidHint': '拖着取色器，纸就跟着变；喜欢就起个名存下', 'paper.solidDefault': '纯色{n}', 'paper.solidSaved': '存好了：{name}',
+    'paper.solid_white': '纯白', 'paper.solid_ivory': '米白', 'paper.solid_mist': '雾灰', 'paper.solid_blush': '浅粉', 'paper.solid_sky': '雾蓝', 'paper.solid_sage': '浅绿', 'paper.solid_navy': '藏青', 'paper.solid_wine': '酒红',
+    'paper.packOld': '早先导的', 'paper.packUrl': '随页面带来的', 'paper.packCount': '{n} 套', 'paper.packDel': '删掉这包',
+    'paper.packDelConfirm': '删掉「{name}」这一包（{n} 套）？删了想用得重新导。', 'paper.packDeleted': '删掉了「{name}」。',
     'paper.importing': '正在收纸…',
     'paper.defaultName': '我的纸{n}',
     'paper.oneFail': '这张收不进来：{name}',
@@ -5357,7 +5455,7 @@ const STUDIO_I18N = {
     'paper.importedSome': '{total} 张里收进来 {n} 张（已占 {mb}MB）。双击改名，右键删掉。',
     'paper.storageFull': ' 存的东西有点多了，建议删掉些不用的。',
     'paper.packReading': '正在读素材包…',
-    'paper.packInstalled': '装好了：{n} 套（横竖各一张）。以后不用再导。',
+    'paper.packInstalled': '装好了：「{name}」{n} 套，跟之前导的放在一起。以后不用再导。',
     'paper.packVolatile': '这次能用：{n} 套。但存不下来（浏览器给脚本的空间不够装这么大的包），换一页要重导。',
     'paper.packBad': '这个素材包读不了：{msg}',
     'paper.renamePrompt': '这张纸叫什么？',
@@ -5620,7 +5718,11 @@ const STUDIO_I18N = {
     'paper.addTile': '＋',
     'paper.addTileTitle': 'Drop in your own paper images',
     'paper.addPack': '＋Pack',
-    'paper.addPackTitle': 'Import a paper pack (.json) — import once, it stays for every site',
+    'paper.addPackTitle': 'Import a paper pack (.json). Import once and it stays; several packs sit side by side, each removable',
+    'paper.solid': 'Solid colour', 'paper.solidHint': 'Drag the picker and the paper follows; name it and save if you like it', 'paper.solidDefault': 'Colour {n}', 'paper.solidSaved': 'Saved: {name}',
+    'paper.solid_white': 'White', 'paper.solid_ivory': 'Ivory', 'paper.solid_mist': 'Mist', 'paper.solid_blush': 'Blush', 'paper.solid_sky': 'Sky', 'paper.solid_sage': 'Sage', 'paper.solid_navy': 'Navy', 'paper.solid_wine': 'Wine',
+    'paper.packOld': 'Imported earlier', 'paper.packUrl': 'Came with this page', 'paper.packCount': '{n} sets', 'paper.packDel': 'Remove pack',
+    'paper.packDelConfirm': 'Remove the pack “{name}” ({n} sets)? You would need to import it again to use it.', 'paper.packDeleted': 'Removed “{name}”.',
     'paper.importing': 'Importing paper…',
     'paper.defaultName': 'My paper {n}',
     'paper.oneFail': 'Could not import: {name}',
@@ -5628,7 +5730,7 @@ const STUDIO_I18N = {
     'paper.importedSome': 'Imported {n} of {total} ({mb}MB used). Double-click to rename, right-click to delete.',
     'paper.storageFull': ' Storage is getting full — consider deleting some unused items.',
     'paper.packReading': 'Reading the pack…',
-    'paper.packInstalled': 'Installed: {n} sets (portrait and landscape each). No need to import again.',
+    'paper.packInstalled': 'Installed “{name}”: {n} sets, alongside the packs you already had. No need to import again.',
     'paper.packVolatile': 'Usable this time: {n} sets, but they could not be stored (the browser gives scripts too little space for a pack this big) — re-import on the next page.',
     'paper.packBad': 'Could not read this pack: {msg}',
     'paper.renamePrompt': 'Name this paper?',
@@ -7074,6 +7176,10 @@ input[type=text]:disabled{opacity:.5}
 .pane.on{display:block}
 /* 纸：直接看缩略图，比看名字快得多 */
 .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.pkh{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:10px 0 5px;font-size:11px;color:var(--dim)}
+.pkh span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pkh button{flex:none;border:0;background:none;color:var(--dim);font-size:11px;cursor:pointer;padding:2px 0;text-decoration:underline;text-underline-offset:2px}
+.pkh button:hover{color:var(--fg)}
 .sw3{position:relative;aspect-ratio:4/5;border-radius:3px;overflow:hidden;padding:0;
      border:1px solid var(--line);background:var(--btn);cursor:pointer}
 .sw3 img,.sw3 canvas{width:100%;height:100%;object-fit:cover;display:block}
@@ -7284,7 +7390,14 @@ function openPanel(text, init = {}){
 
         <div class="pane" data-p="paper"><div id="paperHome"><div id="paperBox">
           <div class="sub">${t('paper.builtin')}</div><div class="grid" id="paperBuiltin"></div>
-          <div class="sub" id="packHd">${t('paper.pack')}</div><div class="grid" id="paperPack"></div>
+          <div class="sub">${t('paper.solid')}</div><div class="grid" id="paperSolid"></div>
+          <div class="fs" style="margin-top:6px">
+            <input type="color" id="pc" aria-label="${t('paper.solid')}" title="${t('paper.solidHint')}">
+            <input type="text" id="pcn" placeholder="${t('ink.namePh')}" maxlength="24" style="flex:1;padding:5px 7px;font-size:12px">
+            <button id="pcSave" style="padding:6px 9px;border:1px solid var(--line);
+                    background:var(--btn);color:var(--fg);border-radius:4px;cursor:pointer;font-size:12px">${t('act.store')}</button>
+          </div>
+          <div class="sub" id="packHd">${t('paper.pack')}</div><div id="paperPack"></div>
           <div class="sub">${t('paper.mine')}</div><div class="grid" id="paperMine"></div>
           <label>${t('paper.bright')}</label>
           <div class="fs"><input type="range" id="pl" min="-50" max="50" step="1">
@@ -7696,8 +7809,8 @@ function openPanel(text, init = {}){
   }
 
   function buildPapers(){
-    const bi = q('#paperBuiltin'), pk = q('#paperPack'), mine = q('#paperMine');
-    bi.textContent = ''; pk.textContent = ''; mine.textContent = '';
+    const bi = q('#paperBuiltin'), pk = q('#paperPack'), mine = q('#paperMine'), so = q('#paperSolid');
+    bi.textContent = ''; pk.textContent = ''; mine.textContent = ''; so.textContent = '';
 
     for (const [k, v] of Object.entries(PAPERS)){
       const c = document.createElement('canvas'); c.width = 72; c.height = 90;
@@ -7705,14 +7818,53 @@ function openPanel(text, init = {}){
       bi.append(paperTile(k, tName('paper', k, v.name), c));
     }
 
-    const ps = packs();
-    q('#packHd').textContent = ps.length ? t('paper.pack') : t('paper.packEmpty');
-    for (const s of ps){
-      const im = document.createElement('img');
-      im.src = s.portrait || s.landscape; im.loading = 'lazy';
-      pk.append(paperTile('pk:' + s.key, s.cn || s.en, im,
-                          t('paper.packTileTitle', { name: s.cn || s.en,
-                            group: s.group === 'bold' ? t('paper.groupBold') : t('paper.groupSoft') })));
+    // 纯色：几样常用的 + 自己存的。纸的 id 就是颜色本身，删了存的色，正用着的纸也不会丢
+    const swatch = c => { const v = document.createElement('canvas'); v.width = 72; v.height = 90; const x = v.getContext('2d'); x.fillStyle = c; x.fillRect(0, 0, 72, 90); return v; };
+    for (const [c, k] of SOLID_PRESETS) so.append(paperTile(c, t('paper.solid_' + k), swatch(c)));
+    for (const p of cfg('myPaperColors') || []){
+      const b = paperTile(p.c, p.name, swatch(p.c), t('tip.renameDelete'));
+      b.ondblclick = e => {
+        e.preventDefault(); e.stopPropagation();
+        const v = prompt(t('paper.renamePrompt'), p.name); if (v === null) return;
+        const name = v.trim().slice(0, 24) || p.name;
+        setCfg('myPaperColors', (cfg('myPaperColors') || []).map(x => x.id === p.id ? { ...x, name } : x));
+        buildPapers(); sync();
+      };
+      b.oncontextmenu = e => {
+        e.preventDefault();
+        if (!confirm(t('paper.deleteConfirm', { name: p.name }))) return;
+        setCfg('myPaperColors', (cfg('myPaperColors') || []).filter(x => x.id !== p.id));
+        buildPapers(); sync();
+      };
+      so.append(b);
+    }
+
+    // 素材包：一包一组，各自能删
+    const gs = packGroups();
+    q('#packHd').textContent = gs.length ? t('paper.pack') : t('paper.packEmpty');
+    for (const g of gs){
+      const name = g.url ? t('paper.packUrl') : g.name || t('paper.packOld');
+      const hd = document.createElement('div'), nm = document.createElement('span'), grid = document.createElement('div');
+      hd.className = 'pkh'; nm.textContent = name + ' · ' + t('paper.packCount', { n: g.sets.length }); hd.append(nm); grid.className = 'grid';
+      if (!g.url){
+        const x = document.createElement('button'); x.textContent = t('paper.packDel');
+        x.onclick = async () => {
+          if (!confirm(t('paper.packDelConfirm', { name, n: g.sets.length }))) return;
+          const gone = new Set(g.sets.map(s => 'pk:' + s.key));
+          await removePack(g.id);
+          if (gone.has(st.paper)){ st.paper = 'rice'; setCfg('paper', st.paper); }
+          tipEl.textContent = t('paper.packDeleted', { name });
+          buildPapers(); sync(); draw();
+        };
+        hd.append(x);
+      }
+      for (const s of g.sets){
+        const im = document.createElement('img');
+        im.src = s.portrait || s.landscape; im.loading = 'lazy';
+        const label = s.cn || s.en, grp = s.group === 'bold' ? t('paper.groupBold') : s.group === 'soft' ? t('paper.groupSoft') : '';
+        grid.append(paperTile('pk:' + s.key, label, im, grp ? t('paper.packTileTitle', { name: label, group: grp }) : label));
+      }
+      pk.append(hd, grid);
     }
 
     for (const p of cfg('myPapers')){
@@ -7775,10 +7927,10 @@ function openPanel(text, init = {}){
         const text = await new Promise((res, rej) => {
           const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsText(files[0]);
         });
-        const n = await installPack(text);
+        const n = await installPack(text), name = installPack.packName;
         // 收尾这句必须照事实说 —— 存不下的时候「以后不用再导」就是句谎话
         tipEl.textContent = installPack.persisted
-          ? t('paper.packInstalled', { n })
+          ? t('paper.packInstalled', { n, name })
           : t('paper.packVolatile', { n });
         buildPapers(); sync(); draw();
       } catch (e){ tipEl.textContent = t('paper.packBad', { msg: e.message }); }
@@ -7932,14 +8084,16 @@ function openPanel(text, init = {}){
     mask.classList.toggle('bare', st.noGround);
     pick.refresh();
     const marks = [['#orient', st.orient], ['#pagesRow', st.pages],
-                   ['#paperBuiltin', st.paper], ['#paperPack', st.paper], ['#paperMine', st.paper],
+                   ['#paperBuiltin', st.paper], ['#paperSolid', st.paper], ['#paperPack', st.paper], ['#paperMine', st.paper],
                    ['#font', st.font], ['#ink', st.ink], ['#weight', st.weight], ['#theme', st.theme],
                    ['#align', st.align], ['#talign', st.titleAlign], ['#vert', st.vertical?'1':'0'], ['#tvert', st.titleVertical?'1':'0'],
                    ['#metaInk', st.metaInk],
                    ['#quoteInk', st.quoteInk],
                    ['#latin', st.latinFont], ['#swTitleFont', st.titleFont], ['#tw', st.titleWeight]];
     for (const [sel, val] of marks)
-      mask.querySelectorAll(sel + ' button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === String(val)));
+      mask.querySelectorAll(sel + ' button[data-v]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === String(val)));
+    // 取色器从眼下这张纸的颜色起步（不是黑的）：想要「比这张再暖一点」直接拖就是
+    const pc = q('#pc'); if (pc && pc !== mask.getRootNode().activeElement) pc.value = isSolid(st.paper) ? st.paper.toLowerCase() : bHex(paperMean(st.paper));
     q('#s').disabled = !st.showSource; q('#sp').disabled = !st.showSource;
     q('#d').disabled = !st.showDate;
     q('#hd').disabled = !st.showHeader;
@@ -7978,6 +8132,21 @@ function openPanel(text, init = {}){
     q('#ckn').value = '';
     buildInks(); sync(); draw();
     tipEl.textContent = t('ink.saved', { name, c });
+  };
+  // 纯色纸：拖着取色器纸就跟着变（墨读不出来了才换墨）；存不存随意
+  q('#pc').oninput = e => {
+    st.paper = e.target.value; setCfg('paper', st.paper); ownIt('paper');
+    const swapped = autoInk(); sync(); draw();
+    if (swapped) tipEl.textContent = t('paper.autoInkSwapped', { name: swapped });
+  };
+  q('#pcSave').onclick = () => {
+    const c = q('#pc').value, list = cfg('myPaperColors') || [];
+    const name = (q('#pcn').value || '').trim().slice(0, 24) || t('paper.solidDefault', { n: list.length + 1 });
+    setCfg('myPaperColors', list.concat([{ id: 'pc' + Date.now() + Math.floor(Math.random() * 1e4), name, c }]));
+    st.paper = c; setCfg('paper', c); ownIt('paper'); autoInk();
+    q('#pcn').value = '';
+    buildPapers(); sync(); draw();
+    tipEl.textContent = t('paper.solidSaved', { name });
   };
   q('#il').oninput = e => { st.inkLight   = +e.target.value; setCfg('inkLight',   st.inkLight);   sync(); draw(); };
   q('#pl').oninput = e => { st.paperLight = +e.target.value; setCfg('paperLight', st.paperLight); sync(); draw(); };
@@ -8087,6 +8256,8 @@ function openPanel(text, init = {}){
   try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme); } catch {}
   frame.setMode(st.blind ? 'box' : 'plain');
   buildPapers(); buildFonts(); buildInks(); buildPresets(); sync(); draw();
+  // 素材包在 IndexedDB 里的（酒馆、iPhone）是后读出来的：读完纸单重排、正用着包里的纸就重画
+  const offPacks = onPacks(() => { if (!alive()){ offPacks(); return; } buildPapers(); sync(); draw(); }); packsLoad();
   if (blank && !back) setTimeout(() => { if (alive()) q('#t').focus(); }, 60);   // 空手起稿，光标直接落在内容框
   ensureCustomFonts().then(() => { if (!alive()) return; dropFontProbes(); buildFonts(); sync(); draw(); prewarm(); });
   // 嵌入方捆的字（一款一二十兆）可能这会儿才下完：单子刷新；正拆着盲盒就不动那张脸
@@ -8277,7 +8448,7 @@ window.__shiju = { SHIJU_VERSION,
                    planPages, renderPage, makePaper, wrap, paginate, buildItems, shade, strokeFor, inkColorOf,
                    hasFont, fontStack, cjkStack, fontAvailable, resolveFont, titleBlock, chrome,
                    PAPERS, FONTS, LATIN, INKS, SIZES, DEF,
-                   installPack, registerUrlPack, packs, packImg, paperMean, contrast, bestInk, hex2rgb, inkOf, allInks,
+                   installPack, registerUrlPack, packs, packImg, packGroups, removePack, packsLoad, isSolid, SOLID_PRESETS, drawCover, paperMean, contrast, bestInk, hex2rgb, inkOf, allInks,
                    titleStack, familyOf, TAGLINES, wrapVertical, drawColumn, alignOffset, vAdvance,
                    STYLE_KEYS, BUILTIN_PRESETS,
                    planBlind, blindAir, blindAmtOf, bClauses, bUnits, bWords, blindSeed, BLIND_COMPS, B_PALETTES, B_FX_ORDER, bTune, bIsQuiet, bLookOk, bLch, bIsMud, bPalW, bAnchor, bGlowColors, bHueGap, bKin,  withDPR, BLIND_LOOKS, BLIND_LONG, BLIND_STYLE, bParas, B_ART, blindAvg, BLIND_GROUND, blindFor, BLIND_FX, BLIND_POST, B_POST_ORDER, B_IMAGE_OF, B_PICTO, BLIND_ITEMS, B_SHAPES, blindNewItem, blindItemBox,
