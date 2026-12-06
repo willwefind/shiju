@@ -6,6 +6,6 @@ window.__shiju = { SHIJU_VERSION,
                    installPack, registerUrlPack, packs, packImg, packGroups, removePack, packsLoad, isSolid, SOLID_PRESETS, drawCover, paperMean, contrast, bestInk, hex2rgb, inkOf, allInks,
                    titleStack, familyOf, TAGLINES, wrapVertical, drawColumn, alignOffset, vAdvance,
                    STYLE_KEYS, BUILTIN_PRESETS,
-                   planBlind, blindAir, blindAmtOf, bClauses, bUnits, bWords, blindSeed, BLIND_COMPS, B_PALETTES, B_FX_ORDER, bTune, bIsQuiet, bLookOk, bLch, bIsMud, bPalW, bAnchor, bGlowColors, bHueGap, bKin,  withDPR, BLIND_LOOKS, BLIND_LONG, BLIND_STYLE, bParas, B_ART, blindAvg, BLIND_GROUND, blindFor, BLIND_FX, BLIND_POST, B_POST_ORDER, B_IMAGE_OF, B_PICTO, BLIND_ITEMS, B_SHAPES, blindNewItem, blindItemBox,
+                   planBlind, blindAir, blindAmtOf, BLIND_PAGE, bInkMask, bClauses, bUnits, bWords, blindSeed, BLIND_COMPS, B_PALETTES, B_FX_ORDER, bTune, bIsQuiet, bLookOk, bLch, bIsMud, bPalW, bAnchor, bGlowColors, bHueGap, bKin,  withDPR, BLIND_LOOKS, BLIND_LONG, BLIND_STYLE, bParas, B_ART, blindAvg, BLIND_GROUND, blindFor, BLIND_FX, BLIND_POST, B_POST_ORDER, B_IMAGE_OF, B_PICTO, BLIND_ITEMS, B_SHAPES, blindNewItem, blindItemBox,
                    splitParas, richOf, paintSpans, shiftSpans, spanCommon,
-                   openPanel, selfCheck, trySelection };
+                   openPanel, selfCheck, trySelection, pillSpot };

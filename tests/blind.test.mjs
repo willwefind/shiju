@@ -267,8 +267,8 @@ test('三路新方案：排得出来，一个字不丢，序号只往后加', ()
     assert.ok([...have.values()].every(v => v >= 0), c.id + ' ' + k + ' ' + seed);
   }
   for (const id of ['chirashi', 'hana', 'primary', 'module', 'dense', 'spread', 'billow', 'quad', 'serial']) assert.ok(seen.has(id), '排不出来：' + id);
-  assert.deepEqual(S.BLIND_COMPS.slice(-S.BLIND_STYLE.length), S.BLIND_STYLE);
-  assert.deepEqual(S.BLIND_LOOKS.slice(-2).map(k => k.id), ['bokashi', 'benday']);
+  assert.deepEqual(S.BLIND_COMPS.slice(-S.BLIND_STYLE.length - S.BLIND_PAGE.length, -S.BLIND_PAGE.length), S.BLIND_STYLE);
+  assert.deepEqual(S.BLIND_LOOKS.slice(-6, -4).map(k => k.id), ['bokashi', 'benday']);
 });
 test('🔒 存为常用：同样的字再用，一模一样；开关题头日期，版面也多半不动', () => {
   const text = '灯下翻旧账，纸页有些返潮。有人说，字要一笔一笔写，路要一步一步走。窗外的雨停了又下。', body = p => JSON.stringify(p.blind.B.layers.filter(l => l.role !== 'meta' && !l.note).map(l => l.ops.map(o => [o.t, Math.round(o.x), Math.round(o.y)])));
@@ -309,4 +309,24 @@ test('面板说用得上的效果真的上得去，变灰的真的上不去', ()
     }
   }
   assert.ok(none && some, `两种都该见到：没有大字 ${none}，有大字 ${some}`);
+});
+
+test('纸上的格式：五种都排得出来，一个字不丢，排在最后；四种新空气也在最后', () => {
+  const T = {
+    m: '灯下翻旧账，纸页有些返潮。有人说：「字要一笔一笔写，路要一步一步走。」窗外的雨停了又下，下了又停。',
+    s: '我把灯留着，等雪停。你若回来，不必敲门。',
+    l: '院子里的光是从东墙上下来的，先落在水缸沿上，再一点点挪到砖缝里。没有人催它，它也不急。早年这里种过一棵石榴，后来挪走了，地上留下一个圆圆的坑，下雨的时候积一汪水，天晴了又干。我常常在傍晚坐在门槛上看那汪水，看它把天空装进去，又把天空还回来。',
+  }, seen = new Set();
+  for (const c of S.BLIND_PAGE) for (const k of Object.keys(T)) for (let seed = 1; seed <= 14; seed++){
+    const p = S.planPages({ ...base(), text: T[k], blind: { v: 2, seed: seed * 1931, comp: c.id } }, makeGauge); if (!p.blind || p.blind.comp !== c.id) continue;
+    seen.add(c.id); const have = new Map();
+    for (const l of p.blind.B.layers) if (!l.twin && l.read) for (const o of l.ops) if (o.t && o.at !== undefined) for (const ch of o.t) have.set(ch, (have.get(ch) || 0) + 1);
+    for (const ch of T[k].replace(/[，。：「」]/g, '')) have.set(ch, (have.get(ch) || 0) - 1);
+    assert.ok([...have.values()].every(v => v >= 0), c.id + ' ' + k + ' ' + seed);
+  }
+  for (const c of S.BLIND_PAGE) assert.ok(seen.has(c.id), '排不出来：' + c.id);
+  assert.deepEqual(S.BLIND_COMPS.slice(-S.BLIND_PAGE.length), S.BLIND_PAGE);
+  assert.deepEqual(S.BLIND_LOOKS.slice(-4).map(k => k.id), ['letter', 'emboss', 'blueprint', 'carbon']);
+  for (const id of ['showthrough', 'deboss', 'cyano', 'fold', 'sunfade', 'carbon']) assert.equal(typeof S.BLIND_POST[id], 'function', id);
+  assert.deepEqual(S.B_POST_ORDER.slice(-6), ['showthrough', 'deboss', 'cyano', 'fold', 'sunfade', 'carbon']);
 });

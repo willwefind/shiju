@@ -42,9 +42,9 @@ const BLIND_CSS = `
 }
 `;
 // 方案分三堆：低声的、意象、响亮的
-const B_COMP_GROUPS = () => [['quiet', BLIND_COMPS.filter(c => c.q && !c.g && c.id !== 'image' && c.id !== 'youme')], ['warm', BLIND_MORE], ['long', BLIND_LONG], ['image', BLIND_COMPS.filter(c => c.id === 'image' || c.id === 'youme')], ['jp', BLIND_STYLE.filter(c => c.g === 'jp')], ['intl', BLIND_STYLE.filter(c => c.g === 'intl')], ['pop', BLIND_STYLE.filter(c => c.g === 'pop')], ['loud', BLIND_COMPS.filter(c => !c.q && !c.long && !c.g && !BLIND_MORE.includes(c))]];
+const B_COMP_GROUPS = () => [['quiet', BLIND_COMPS.filter(c => c.q && !c.g && c.id !== 'image' && c.id !== 'youme')], ['warm', BLIND_MORE], ['long', BLIND_LONG], ['image', BLIND_COMPS.filter(c => c.id === 'image' || c.id === 'youme')], ['jp', BLIND_STYLE.filter(c => c.g === 'jp')], ['intl', BLIND_STYLE.filter(c => c.g === 'intl')], ['pop', BLIND_STYLE.filter(c => c.g === 'pop')], ['page', BLIND_PAGE], ['loud', BLIND_COMPS.filter(c => !c.q && !c.long && !c.g && !BLIND_MORE.includes(c))]];
 // 气氛分几堆（跟 README 那张表一个分法）
-const B_LOOK_GROUPS = [['all', null], ['air', ['mist', 'afterglow', 'over', 'night', 'lamp', 'darkroom', 'neon', 'dive', 'gradient', 'pearl']], ['tex', ['first', 'watercolor', 'paper', 'press', 'film', 'sandblast', 'signal']], ['lens', ['swirl', 'long', 'glass', 'negative', 'subtitle']], ['word', ['vanish', 'cover', 'flat']], ['print', ['bokashi', 'benday']]];
+const B_LOOK_GROUPS = [['all', null], ['air', ['mist', 'afterglow', 'over', 'night', 'lamp', 'darkroom', 'neon', 'dive', 'gradient', 'pearl']], ['tex', ['first', 'watercolor', 'paper', 'press', 'film', 'sandblast', 'signal', 'letter']], ['lens', ['swirl', 'long', 'glass', 'negative', 'subtitle']], ['word', ['vanish', 'cover', 'flat']], ['print', ['bokashi', 'benday', 'emboss', 'blueprint', 'carbon']]];
 const bRe = ks => `<span class="bre" data-ks="${ks}"></span>`;
 // 浓度：选中的每一样效果 / 修图各一根，跟着眼下这张有哪几样长出来
 const bAmts = k => `<div class="amtRows" data-k="${k}"></div>`;

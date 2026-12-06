@@ -57,3 +57,22 @@ test('素材包：没装过时 packs() 返回空数组（packs 键不在 DEF，�
   const { S } = bootShiju();
   assert.deepEqual(S.packs(), []);
 });
+
+test('「摘」放在选区末尾的右下；底下没地方：手机去左下角，电脑去开头的左上', () => {
+  const { S } = bootShiju();
+  globalThis.innerWidth = 390; globalThis.innerHeight = 844;
+  const box = (t, b, l, r) => ({ first: { top: t, bottom: t + 20, left: l, right: l + 100 }, last: { top: b - 20, bottom: b, left: 20, right: r } });
+  const mm = c => { globalThis.matchMedia = () => ({ matches: c }); };
+  mm(true);
+  let p = S.pillSpot(box(300, 360, 40, 250), 0, 0, 56, 40);
+  assert.deepEqual(p, { left: 194, top: 394 });                 // 末一行右缘对齐，往下让出把手
+  p = S.pillSpot(box(700, 830, 40, 250), 0, 0, 56, 40);
+  assert.deepEqual(p, { left: 12, top: 844 - 40 - 28 });         // 底下放不下：左下角
+  mm(false);
+  p = S.pillSpot(box(300, 360, 40, 250), 0, 0, 56, 40);
+  assert.deepEqual(p, { left: 194, top: 368 });
+  p = S.pillSpot(box(700, 830, 40, 250), 0, 0, 56, 40);
+  assert.deepEqual(p, { left: 40, top: 700 - 40 - 8 });         // 电脑：开头的左上
+  p = S.pillSpot(box(300, 360, 40, 388), 0, 0, 56, 40);
+  assert.ok(p.left <= 390 - 56 - 8, '不出右边');
+});

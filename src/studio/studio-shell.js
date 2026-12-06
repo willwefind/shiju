@@ -132,7 +132,29 @@ function ui(){
   pill = null;
 }
 
-function showPill(x, y, text){
+// 「摘」放在哪：选区末尾的右下。
+// 🔴 以前是选区正上方居中 —— 手机上系统那条「复制 / 全选 / 搜索」也冒在那儿，正好把它盖住（user 截过图）。
+//    手机上再往下多让一截，躲开选区两头那两颗拖动的小把手。
+//    底下没地方了：手机放到屏幕左下角（上头是系统那条），电脑放到选区开头的左上。
+function pillSpot(box, x, y, w, h){
+  const W = innerWidth, H = innerHeight, m = 8;
+  let touch = false; try { touch = matchMedia('(pointer: coarse)').matches; } catch {}
+  const gap = touch ? 34 : 8, clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  let L, T;
+  if (box){
+    L = box.last.right - w; T = box.last.bottom + gap;
+    if (T + h > H - m){
+      if (touch){ L = 12; T = H - h - 28; }
+      else { L = box.first.left; T = box.first.top - h - gap; }
+    }
+  } else {                                        // 量不出选区（输入框里）：贴着松手的地方，右下
+    L = x + 6; T = y + 14;
+    if (T + h > H - m) T = y - h - 14;
+  }
+  return { left: clamp(L, m, W - w - m), top: clamp(T, m, H - h - m) };
+}
+
+function showPill(text, box, x, y){
   ui();
   if (!pill){
     pill = document.createElement('button');
@@ -141,9 +163,9 @@ function showPill(x, y, text){
     root.append(pill);
   }
   setStudioLocale(panelLocale()); pill.textContent = t('pill.clip');      // 在面板上换过语言，这颗也跟着
-  pill.style.left = Math.min(x, innerWidth - 70) + 'px';
-  pill.style.top  = Math.max(8, y - 44) + 'px';
-  pill.hidden = false;
+  pill.hidden = false;                            // 先露出来才量得到它多大
+  const at = pillSpot(box, x, y, pill.offsetWidth || 56, pill.offsetHeight || 36);
+  pill.style.left = at.left + 'px'; pill.style.top = at.top + 'px';
   pill.onclick = () => { pill.hidden = true; openPanel(text); };
   clearTimeout(hideTimer);
   hideTimer = setTimeout(() => { if (pill) pill.hidden = true; }, 7000);

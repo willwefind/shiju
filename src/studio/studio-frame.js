@@ -86,7 +86,10 @@ const FRAME_CSS = `
 .pop .sub{margin:12px 0 6px;font-size:11px}.pop .sub:first-child{margin-top:0}
 .pop .th{grid-template-columns:1fr 1fr}
 @media (max-width: 760px){
-  .box{display:flex;flex-direction:column;border-radius:0;height:100%;max-height:100%;padding:0;gap:0}
+  /* 🔴 刘海和状态栏：酒馆这类页面是 viewport-fit=cover，内容铺到状态栏底下，
+     顶栏不让开就跟时间、信号叠在一起，点不到（iPhone 12 上 user 截过图）。左右是横屏时的刘海 */
+  .box{display:flex;flex-direction:column;border-radius:0;height:100%;max-height:100%;gap:0;
+       padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(safe-area-inset-left,0px)}
   .hd{flex:0 0 50px;padding:0 6px 0 16px;gap:2px}
   .hd p.h,.hb.w span,#fSheet{display:none!important}
   .hb{min-width:40px;height:40px}.hb.w{padding:0}
@@ -118,7 +121,7 @@ const FRAME_CSS = `
   .rw input[type=text]{padding:11px 4px;font-size:13px}
   .tg{padding:9px 0;font-size:12px}
   .fold>summary{padding:14px 2px;font-size:13px}
-  .pop{right:8px;left:8px;width:auto;top:48px}
+  .pop{right:8px;left:8px;width:auto;top:calc(48px + env(safe-area-inset-top,0px))}
   .pop .th{grid-template-columns:repeat(3,1fr)}
   /* 打字：键盘一上来只剩半屏，让给字和纸，别的先退下 */
   .mask.typing .hd,.mask.typing .tabs,.mask.typing .bbar,.mask.typing .nm,.mask.typing .foot,.mask.typing .grab{display:none}

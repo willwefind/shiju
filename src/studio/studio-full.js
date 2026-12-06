@@ -9,6 +9,7 @@ const FULL_CSS = `
 .mask.full{padding:0}
 .mask.full .box{max-width:none;height:100%;border-radius:0;
      padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)}
+.mask.full .pop{top:calc(50px + env(safe-area-inset-top,0px))}
 @media (min-width: 761px){
   .mask.full:not(.sheet) .box{grid-template-columns:0 0 minmax(0,1fr)}
   .mask.full:not(.sheet) .side,.mask.full:not(.sheet) .tabs{visibility:hidden;border:0}

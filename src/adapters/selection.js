@@ -3,18 +3,21 @@
 // ════════════════════════════════════════════════════════════════════
 let lastPt = { x: innerWidth/2, y: 120 };
 
+// 选区的头一行和末一行（屏幕坐标）。输入框里的选区量不出来，就返回 null，退回按手指/鼠标的位置
+function selEnds(s){
+  try {
+    const rs = [...s.getRangeAt(0).getClientRects()].filter(r => r.width || r.height);
+    if (rs.length) return { first: rs[0], last: rs[rs.length - 1] };
+  } catch {}
+  return null;
+}
+
 function trySelection(x, y){
   if (mask) return;
   const s = window.getSelection ? window.getSelection() : null;
   const sel = String(s || '').trim();
   if (sel.length < 2){ if (pill) pill.hidden = true; return; }
-  if (x == null && s && s.rangeCount){          // 键盘选的，贴着选区自己定位
-    try {
-      const r = s.getRangeAt(0).getBoundingClientRect();
-      if (r.width || r.height){ x = r.left + r.width/2; y = r.top; }
-    } catch {}
-  }
-  showPill((x ?? lastPt.x) + 6, y ?? lastPt.y, sel);
+  showPill(sel, s && s.rangeCount ? selEnds(s) : null, x ?? lastPt.x, y ?? lastPt.y);
 }
 
 document.addEventListener('mouseup', e => {
