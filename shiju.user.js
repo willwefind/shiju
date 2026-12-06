@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         拾句 · 网页摘录成图
 // @namespace    https://github.com/willwefind/shiju
-// @version      0.22.0
+// @version      0.22.1
 // @description  在任意网页上选中一段文字，把它排成纸上的摘录，存到本地。可换纸换字、横竖版、多页拆分。
 // @author       willwefind & Ciel
 // @license      AGPL-3.0
@@ -24,7 +24,7 @@
 /* eslint-disable no-undef */
 (function () {
 'use strict';
-const SHIJU_VERSION = '0.22.0';
+const SHIJU_VERSION = '0.22.1';
 
 // ════════════════════════════════════════════════════════════════════
 //  同一页只许有一份
@@ -7213,7 +7213,8 @@ const FRAME_CSS = `
 .fold>summary::after{content:"+"} .fold[open]>summary::after{content:"–"}
 .ctr{text-align:center;margin-bottom:12px}
 /* 小图 */
-.gs{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;margin:0 -16px 12px;padding:0 12px}
+/* 分组标签折行，不横着藏：以前排在后面的组（比如「纸上的格式」）要往左划才看得见，又没有一点提示 */
+.gs{display:flex;flex-wrap:wrap;gap:4px 2px;margin:0 -6px 12px;padding:0}
 .gs::-webkit-scrollbar{display:none}
 .gs button{flex:0 0 auto;white-space:nowrap;border:0;background:transparent;font-size:12px;color:var(--dim);padding:6px 10px;border-radius:999px;cursor:pointer}
 .gs button[aria-pressed=true]{background:var(--soft);color:var(--fg)}
@@ -7263,7 +7264,7 @@ const FRAME_CSS = `
   .tabs{order:2;flex:0 0 auto;flex-direction:row;padding:0 4px env(safe-area-inset-bottom,0px);border-right:0;border-top:1px solid var(--line);overflow:visible}
   .tabs button{flex:1 1 0;height:50px;font-size:13px;letter-spacing:0;min-width:0}
   .tabs button[aria-pressed=true]::before{left:22%;right:22%;top:0;bottom:auto;width:auto;height:2px}
-  .gs button{padding:9px 12px;font-size:13px}
+  .gs button{padding:8px 11px;font-size:13px}
   .th .ti>button:first-child{font-size:12px}
   .rw input[type=text]{padding:11px 4px;font-size:13px}
   .tg{padding:9px 0;font-size:12px}
