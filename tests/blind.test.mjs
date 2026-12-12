@@ -85,17 +85,24 @@ test('意象字：图是回声，正文另有全文；每个字都有画法', ()
 });
 
 test('🔒 图形和线条一件都不掷；玻璃片（局部模糊）可以；落花积雪也算图形', () => {
-  const pane = new Set(S.B_SHAPES.pane); let panes = 0, fx = new Set(), post = new Set(), looks = new Set();
-  for (const [n, t] of Object.values(TEXTS).entries()) for (let i = 0; i < 260; i++) {
-    const p = plan(t, i * 17 + n * 100003); if (!p.blind) continue;
-    for (const q of p.blind.B.items){ assert.ok(pane.has(q.id) && q.id !== 'lens', q.id); panes++; }
-    p.blind.name.fx.forEach(f => fx.add(f)); p.blind.B.post.forEach(f => post.add(f)); looks.add(p.blind.look.id);
+  // 老盒子（没有 v）和眼下新拆的盒子（v=4）各验一遍：新盒子里，连 0.24 添的气氛和质感在内，一样都得掷得到；
+  // 老盒子掷不到 0.24 才有的那几样（since: 4）—— 那是故意的，同一颗种子哪天拆都得是同一张。
+  const NEW_POST = ['rubbing', 'kintsugi', 'window'];
+  for (const v of [0, 4]) {
+    const pane = new Set(S.B_SHAPES.pane); let panes = 0, fx = new Set(), post = new Set(), looks = new Set();
+    for (const [n, t] of Object.values(TEXTS).entries()) for (let i = 0; i < 260; i++) {
+      const p = plan(t, i * 17 + n * 100003, v ? { blind: { v, seed: i * 17 + n * 100003 } } : {}); if (!p.blind) continue;
+      for (const q of p.blind.B.items){ assert.ok(pane.has(q.id) && q.id !== 'lens', q.id); panes++; }
+      p.blind.name.fx.forEach(f => fx.add(f)); p.blind.B.post.forEach(f => post.add(f)); looks.add(p.blind.look.id);
+    }
+    assert.ok(!fx.has('petals') && !fx.has('snow'));
+    // 一样都不许收：效果和修图，除了图形那两样，都掷得到
+    const want = S.BLIND_LOOKS.filter(k => v >= 4 || !k.since);
+    assert.ok(panes > 3); assert.equal(looks.size, want.length, `v${v}：` + want.filter(k => !looks.has(k.id)).map(k => k.id).join() + ' 掷不到');
+    for (const f of S.B_FX_ORDER) if (!['petals', 'snow'].includes(f)) assert.ok(fx.has(f), `v${v}：「${f}」掷不到`);
+    for (const f of S.B_POST_ORDER) if (v >= 4 || !NEW_POST.includes(f)) assert.ok(post.has(f), `v${v}：「${f}」掷不到`);
+    if (!v) for (const f of NEW_POST) assert.ok(!post.has(f), `老盒子不该掷到「${f}」`);
   }
-  assert.ok(!fx.has('petals') && !fx.has('snow'));
-  // 一样都不许收：效果和修图，除了图形那两样，都掷得到
-  assert.ok(panes > 3); assert.equal(looks.size, S.BLIND_LOOKS.length, [...looks].join());
-  for (const f of S.B_FX_ORDER) if (!['petals', 'snow'].includes(f)) assert.ok(fx.has(f), `「${f}」掷不到`);
-  for (const f of S.B_POST_ORDER) assert.ok(post.has(f), `「${f}」掷不到`);
 });
 
 test('气氛：亮底的不配暗底，底都画得出来，钉住以后换颜色也不跳', () => {
@@ -267,8 +274,10 @@ test('三路新方案：排得出来，一个字不丢，序号只往后加', ()
     assert.ok([...have.values()].every(v => v >= 0), c.id + ' ' + k + ' ' + seed);
   }
   for (const id of ['chirashi', 'hana', 'primary', 'module', 'dense', 'spread', 'billow', 'quad', 'serial']) assert.ok(seen.has(id), '排不出来：' + id);
-  assert.deepEqual(S.BLIND_COMPS.slice(-S.BLIND_STYLE.length - S.BLIND_PAGE.length, -S.BLIND_PAGE.length), S.BLIND_STYLE);
-  assert.deepEqual(S.BLIND_LOOKS.slice(-6, -4).map(k => k.id), ['bokashi', 'benday']);
+  // 序号只往后加：这九种的位置钉死在它们当初进来的地方（后头又添了「纸上的格式」和 0.24 那三种）
+  const at = S.BLIND_COMPS.indexOf(S.BLIND_STYLE[0]);
+  assert.equal(at, 74); assert.deepEqual(S.BLIND_COMPS.slice(at, at + S.BLIND_STYLE.length), S.BLIND_STYLE);
+  assert.deepEqual(S.BLIND_LOOKS.slice(25, 27).map(k => k.id), ['bokashi', 'benday']);
 });
 test('🔒 存为常用：同样的字再用，一模一样；开关题头日期，版面也多半不动', () => {
   const text = '灯下翻旧账，纸页有些返潮。有人说，字要一笔一笔写，路要一步一步走。窗外的雨停了又下。', body = p => JSON.stringify(p.blind.B.layers.filter(l => l.role !== 'meta' && !l.note).map(l => l.ops.map(o => [o.t, Math.round(o.x), Math.round(o.y)])));
@@ -325,8 +334,9 @@ test('纸上的格式：五种都排得出来，一个字不丢，排在最后�
     assert.ok([...have.values()].every(v => v >= 0), c.id + ' ' + k + ' ' + seed);
   }
   for (const c of S.BLIND_PAGE) assert.ok(seen.has(c.id), '排不出来：' + c.id);
-  assert.deepEqual(S.BLIND_COMPS.slice(-S.BLIND_PAGE.length), S.BLIND_PAGE);
-  assert.deepEqual(S.BLIND_LOOKS.slice(-4).map(k => k.id), ['letter', 'emboss', 'blueprint', 'carbon']);
+  // 「排在最后」是它们进来那天的事；位置从此钉死（0.24 又在它们后头添了三种方案、四种气氛、三样质感）
+  assert.deepEqual(S.BLIND_COMPS.slice(83, 88), S.BLIND_PAGE);
+  assert.deepEqual(S.BLIND_LOOKS.slice(27, 31).map(k => k.id), ['letter', 'emboss', 'blueprint', 'carbon']);
   for (const id of ['showthrough', 'deboss', 'cyano', 'fold', 'sunfade', 'carbon']) assert.equal(typeof S.BLIND_POST[id], 'function', id);
-  assert.deepEqual(S.B_POST_ORDER.slice(-6), ['showthrough', 'deboss', 'cyano', 'fold', 'sunfade', 'carbon']);
+  assert.deepEqual(S.B_POST_ORDER.slice(19, 25), ['showthrough', 'deboss', 'cyano', 'fold', 'sunfade', 'carbon']);
 });

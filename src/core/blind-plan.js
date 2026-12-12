@@ -52,9 +52,9 @@ function planBlind(st, mk){
   let pal = bPalette(st, r('pal'), own);
   if (bl.pal) pal = { ...bl.pal, m: relLum(hex2rgb(bl.pal.g)) < .3 ? 'night' : 'clear' };
   else if (bl.look && !own.paper && !own.ink){                       // 钉住了气氛：颜色换到合得上的为止
-    const k = bLook(pal, () => .5, bl.look), rp = bRng(bSub(sd.pal, 1)).rnd; for (let q = 0; q < 24 && !bLookOk(k, pal); q++) pal = bPalette(st, rp, own);
+    const k = bLook(pal, () => .5, bl.look, bl.v), rp = bRng(bSub(sd.pal, 1)).rnd; for (let q = 0; q < 24 && !bLookOk(k, pal); q++) pal = bPalette(st, rp, own);
   }
-  const look = bLook(pal, r('look'), bl.look);
+  const look = bLook(pal, r('look'), bl.look, bl.v);
   if (!pal.paper && !own.ink && !bl.pal) pal = bTintInk(pal, bRng(bSub(sd.look, 3)).rnd, look.tint);
   const rr = r('hero'), words = bWords(text, bl.v >= 3), word0 = words.length ? (q => bDense(q.t) ? { ...q, t: q.t } : words.find(w => bDense(w.t)) || q)(bWeighted(rr, words)) : null;
   const hero = blindPinned(bl.hero, text, title) || bHero({ ...st, text }, bClauses(text), rr);
@@ -90,6 +90,8 @@ function blindCompose(st, S, pal, fonts, mk, text, hero, word, bl, whole, sd, lo
   const squash = c => v3 && B_SQUASH[c.id] ? .5 : 1;
   const pool = BLIND_COMPS.map((c, i) => ({ c, i, w: squash(c) * fit(c) * c.w * (c.q ? (soft ? 1.3 : .8) * (look.q || 1) : c.warm ? look.warm || 1 : B_LOUD[c.id] ? (soft ? .5 : 1) * (look.loud || .8) : 1) }));
   let want = bl.comp ? pool.find(q => q.c.id === bl.comp) : null;                    // 钉住的先试，排不进去再掷
+  // 🔒 since ＝ 这种方案是盒子第几版才有的（0.24 起新添的写 4）：老盒子掷的时候不看它们，点名要的照给
+  for (let i = pool.length - 1; i >= 0; i--) if (pool[i].c.since && !(bl.v >= pool[i].c.since) && pool[i] !== want) pool.splice(i, 1);
   while (pool.length){
     const it = want || bWeighted(draw, pool), tries = want ? 10 : 3; want = null; pool.splice(pool.indexOf(it), 1);
     const c = it.c;
@@ -154,10 +156,10 @@ function blindCompose(st, S, pal, fonts, mk, text, hero, word, bl, whole, sd, lo
         const cover = v3 ? B.layers.filter(l => !l.twin && !l.tex && (l.read || l.role === 'body' || l.body || (B.solo && l.role === 'hero'))).flatMap(l => l.ops.filter(op => op.at !== undefined).map(op => blindOpRect(B, op))).filter(Boolean) : boxes.filter(b => main && !main.body);
         let best = null;
         for (let q = 0; q < 12; q++){
-          const a = at(), r = Math.max(S.w * .11, Math.min(S.w * .3, a.z * rp.R(.8, 1.5))), k = id === 'blurp' ? 1 : rp.P([.6, .9, 1.3, 1.8]), hide = cover.reduce((s, b) => s + Math.max(0, Math.min(a.x + r, b.x + b.w) - Math.max(a.x - r, b.x)) * Math.max(0, Math.min(a.y + r * k, b.y + b.h) - Math.max(a.y - r * k, b.y)), 0) / Math.max(1, (v3 ? cover : boxes).reduce((s, b) => s + b.w * b.h, 0));
+          const a = at(), r = Math.max(S.w * .11, Math.min(S.w * .3, a.z * rp.R(.8, 1.5))), k = id === 'blurp' || id === 'tear' ? 1 : rp.P([.6, .9, 1.3, 1.8]), hide = cover.reduce((s, b) => s + Math.max(0, Math.min(a.x + r, b.x + b.w) - Math.max(a.x - r, b.x)) * Math.max(0, Math.min(a.y + r * k, b.y + b.h) - Math.max(a.y - r * k, b.y)), 0) / Math.max(1, (v3 ? cover : boxes).reduce((s, b) => s + b.w * b.h, 0));
           if (!best || hide < best.hide) best = { a, r, k, hide }; if (hide < .12) break;
         }
-        if (best.hide < (v3 ? .3 : .4)){ Object.assign(it, { x: Math.round(best.a.x), y: Math.round(best.a.y), r: Math.round(best.r), rot: 0, front: true }); if (id !== 'blurp') it.q = best.k; B.items = [it]; }
+        if (best.hide < (v3 ? .3 : .4)){ Object.assign(it, { x: Math.round(best.a.x), y: Math.round(best.a.y), r: Math.round(best.r), rot: 0, front: true }); if (id !== 'blurp' && id !== 'tear') it.q = best.k; if (id === 'tear') it.r = Math.round(best.r * .62); B.items = [it]; }
       }
       const rq = v2 ? bRng(sd.post) : rp; let ps = bl.post || rq.P(look.post); const still = long || c.long;
       // 长文滤掉那些糊字的修图之后，别落得光秃秃的：补一层轻的空气
@@ -423,7 +425,7 @@ const blindTiny = B => Math.min(999, ...B.layers.filter(l => l.role !== 'deco' &
 // 只问这颗种子的气氛，不排版（重掷的时候先看一眼，一样就不必排）
 function blindAir(st, bl){
   const own = bl.own || {}, sd = blindSeeds(bl), r = k => bRng(sd[k]).rnd;
-  return bLook(bl.pal ? { ...bl.pal, m: relLum(hex2rgb(bl.pal.g)) < .3 ? 'night' : 'clear' } : bPalette(st, r('pal'), own), r('look'), bl.look).id;
+  return bLook(bl.pal ? { ...bl.pal, m: relLum(hex2rgb(bl.pal.g)) < .3 ? 'night' : 'clear' } : bPalette(st, r('pal'), own), r('look'), bl.look, bl.v).id;
 }
 
 function renderBlind(canvas, st, plan, idx){

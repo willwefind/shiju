@@ -48,6 +48,7 @@ export const ORDER = [
   'core/blind-plan.js',      // 版式盲盒：掷签、验收、落墨
   'core/blind-style.js',     // 版式盲盒：日本 / 国际现代主义 / 波普
   'core/blind-page.js',      // 版式盲盒：纸上的格式（书页、词条…）和纸的样子（透字、压印…）
+  'core/blind-relic.js',     // 版式盲盒：古书旧信碑瓷上借来的（夹注、抬头、字环；拓片、金缮、泪痕、窗影；闲章、贴画）
   'studio/studio-i18n.js',   // Studio 界面语言（zh-CN/en 词典 + t()）
   'studio/studio-pick.js',   // 选中即改：只改选中的那几个字
   'studio/studio-blind.js',  // 版式盲盒的按钮条

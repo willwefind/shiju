@@ -48,6 +48,7 @@ export const VENDOR_ORDER = [
   'core/blind-plan.js',
   'core/blind-style.js',
   'core/blind-page.js',
+  'core/blind-relic.js',
   'studio/studio-i18n.js',
   'studio/studio-pick.js',
   'studio/studio-blind.js',

@@ -267,6 +267,9 @@ function blindNewItem(id, seed, pal, W, H){
   if (id === 'invert') Object.assign(it, { r: W * R(.16, .32), front: true });
   if (id === 'band') Object.assign(it, { r: W, t: R(90, 240), rot: R(-.3, .3), front: true });
   if (id === 'disc') it.a = .92;
+  if (id === 'tear') Object.assign(it, { front: true, x: W * R(.25, .75), y: H * R(.2, .8), r: R(70, 150) * u, rot: 0 });
+  if (id === 'seal') Object.assign(it, { front: true, r: R(58, 76) * u, c: '#b41f2b', txt: '印', feel: 'zhu', rot: R(-.06, .06) });
+  if (id === 'sticker') Object.assign(it, { front: true, r: 150 * u, c: 'i' });
   if (['frost', 'reed', 'mosaic', 'blurp', 'lens'].includes(id)) Object.assign(it, { front: true, x: W * R(.25, .75), y: H * R(.2, .8), r: (id === 'lens' || id === 'blurp' ? R(110, 240) : R(200, 380)) * u, t: R(180, 460), rot: id === 'lens' || id === 'blurp' ? 0 : P([0, 0, R(-.2, .2)]) });
   return it;
 }
@@ -323,7 +326,7 @@ function blindDrawItem(x, it, B, pass){
     return;
   }
   if ((pass === 'front') !== !!it.front) return;
-  const E = { ...bRng(it.seed), u, W, H, pal, dark: B.dark };
+  const E = { ...bRng(it.seed), u, W, H, pal, dark: B.dark, fonts: B.fonts };
   x.save(); x.globalAlpha = it.a === undefined ? 1 : it.a; x.translate(it.x, it.y); if (it.rot) x.rotate(it.rot);
   BLIND_ITEMS[it.id](x, it, E, c); x.restore();
 }

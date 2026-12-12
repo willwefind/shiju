@@ -41,4 +41,5 @@ const DEF = {
   showHeader: true, showSource: true, showDate: true,
   subdir: '摘录',
   myPapers: [], myFonts: [],
+  mySticks: [],         // 贴画：[{id,name,data}] 自己加的透明底图。只存在本机，哪儿也不去
 };

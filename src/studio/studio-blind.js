@@ -35,16 +35,21 @@ const BLIND_CSS = `
 .bsel i{right:-9px;bottom:-9px;cursor:nwse-resize}
 .bsel u{right:-9px;top:-9px;cursor:pointer}
 @media (pointer: coarse){ .bov{pointer-events:none} .mask.bedit .bov{pointer-events:auto;touch-action:none} .bsel i,.bsel u{width:26px;height:26px;line-height:24px} }
+.chips button.stk{position:relative;width:58px;height:58px;padding:4px;border-radius:6px}
+.chips button.stk img{width:100%;height:100%;object-fit:contain;display:block;pointer-events:none}
+.chips button.stk i{position:absolute;right:-6px;top:-7px;width:20px;height:20px;line-height:18px;border-radius:50%;border:1px solid var(--line);background:var(--bg);color:var(--dim);font-style:normal;font-size:13px;text-align:center}
 @media (max-width: 760px){
+  .chips button.stk{width:64px;height:64px;padding:4px}
+  .chips button.stk i{width:26px;height:26px;line-height:24px;right:-8px;top:-9px}
   .chips button{padding:8px 13px}
   .pals button{height:38px}
   .dots button{width:28px;height:28px}
 }
 `;
 // 方案分三堆：低声的、意象、响亮的
-const B_COMP_GROUPS = () => [['quiet', BLIND_COMPS.filter(c => c.q && !c.g && c.id !== 'image' && c.id !== 'youme')], ['warm', BLIND_MORE], ['long', BLIND_LONG], ['image', BLIND_COMPS.filter(c => c.id === 'image' || c.id === 'youme')], ['jp', BLIND_STYLE.filter(c => c.g === 'jp')], ['intl', BLIND_STYLE.filter(c => c.g === 'intl')], ['pop', BLIND_STYLE.filter(c => c.g === 'pop')], ['page', BLIND_PAGE], ['loud', BLIND_COMPS.filter(c => !c.q && !c.long && !c.g && !BLIND_MORE.includes(c))]];
+const B_COMP_GROUPS = () => [['quiet', BLIND_COMPS.filter(c => c.q && !c.g && c.id !== 'image' && c.id !== 'youme')], ['warm', BLIND_MORE], ['long', BLIND_LONG], ['image', BLIND_COMPS.filter(c => c.id === 'image' || c.id === 'youme' || c.g === 'image')], ['jp', BLIND_STYLE.filter(c => c.g === 'jp')], ['intl', BLIND_STYLE.filter(c => c.g === 'intl')], ['pop', BLIND_STYLE.filter(c => c.g === 'pop')], ['page', BLIND_COMPS.filter(c => c.g === 'page')], ['loud', BLIND_COMPS.filter(c => !c.q && !c.long && !c.g && !BLIND_MORE.includes(c))]];
 // 气氛分几堆（跟 README 那张表一个分法）
-const B_LOOK_GROUPS = [['all', null], ['air', ['mist', 'afterglow', 'over', 'night', 'lamp', 'darkroom', 'neon', 'dive', 'gradient', 'pearl']], ['tex', ['first', 'watercolor', 'paper', 'press', 'film', 'sandblast', 'signal', 'letter']], ['lens', ['swirl', 'long', 'glass', 'negative', 'subtitle']], ['word', ['vanish', 'cover', 'flat']], ['print', ['bokashi', 'benday', 'emboss', 'blueprint', 'carbon']]];
+const B_LOOK_GROUPS = [['all', null], ['air', ['mist', 'afterglow', 'over', 'night', 'lamp', 'darkroom', 'neon', 'dive', 'gradient', 'pearl']], ['tex', ['first', 'watercolor', 'paper', 'press', 'film', 'sandblast', 'signal', 'letter', 'kintsugi', 'damp', 'window']], ['lens', ['swirl', 'long', 'glass', 'negative', 'subtitle']], ['word', ['vanish', 'cover', 'flat']], ['print', ['bokashi', 'benday', 'emboss', 'blueprint', 'carbon', 'rubbing']]];
 const bRe = ks => `<span class="bre" data-ks="${ks}"></span>`;
 // 浓度：选中的每一样效果 / 修图各一根，跟着眼下这张有哪几样长出来
 const bAmts = k => `<div class="amtRows" data-k="${k}"></div>`;
@@ -59,6 +64,8 @@ const blindOneHtml = () => `
       <div class="fs" data-k="a"><span>${t('blind.alpha')}</span><input type="range" min="5" max="100" step="1"></div>
       <div class="fs" data-k="rot"><span>${t('blind.turn')}</span><input type="range" min="-180" max="180" step="1"></div>
       <div class="fs" data-k="t"><span>${t('blind.thick')}</span><input type="range" min="1" max="100" step="1"></div>
+      <div class="fs" data-k="txt" hidden><span>${t('blind.sealText')}</span><input type="text" id="bSealT" style="flex:1;min-width:0;border:1px solid var(--line);border-radius:4px;padding:7px 8px;font:14px inherit;color:var(--fg);background:var(--field)"></div>
+      <div class="chips" id="bSealF" hidden></div>
       <div class="two" style="margin-top:8px"><button id="bFront"></button><button id="bReseed">${t('blind.reseed')}</button><button id="bDup">${t('blind.dup')}</button></div>
     </div></div>`;
 const blindPaneHtml = () => `
@@ -106,7 +113,7 @@ function mountBlind({ resume, mask, st, draw, repaint, sync, alive, tip, keep, k
     if (!(q('#t').value.trim() || q('#ti').value.trim())){ tip(t('blind.empty')); return; }
     // 连着两次同一种方案就没意思了，多掷几颗挑一颗不一样的
     // 每拆一个都是全新的：上一个盒子里换的纸、挑的字，留在上一个盒子里
-    const amt = cfg('blindAmt'), base = { v: 3, ...(amt ? { amt } : {}) }, mk = () => ({ ...base, seed: blindSeed() });
+    const amt = cfg('blindAmt'), base = { v: 4, ...(amt ? { amt } : {}) }, mk = () => ({ ...base, seed: blindSeed() });
     undress();
     // 先看一眼气氛，跟上一张一样就不必排；方案要排完才知道，最多多排两回。排好的那张直接拿去画
     let bl = mk(), got = null;
@@ -189,8 +196,64 @@ function mountBlind({ resume, mask, st, draw, repaint, sync, alive, tip, keep, k
   const chip = (box, v, text, on) => { const b = document.createElement('button'); b.dataset.v = v; b.textContent = text; if (on !== undefined) b.setAttribute('aria-pressed', on); box.append(b); return b; };
   const allShapes = Object.values(B_SHAPES).flat();
   for (const [g, ids] of [['line', B_SHAPES.line], ['shape', B_SHAPES.shape], ['light', B_SHAPES.light], ['cover', B_SHAPES.cover], ['pane', B_SHAPES.pane]]){ const h = document.createElement('div'); h.className = 'sub'; h.textContent = t('blind.g_' + g); const r = document.createElement('div'); r.className = 'chips'; for (const id of ids) chip(r, id, t('bs.' + id)); q('#bAdd').append(h, r); }
-  q('#bAdd').onclick = e => { const b = e.target.closest('button'); if (b && plan && plan.blind) addItem(blindNewItem(b.dataset.v, blindSeed(), plan.blind.pal, plan.W, plan.H)); };
+  q('#bAdd').onclick = e => { const b = e.target.closest('button'); if (b && b.dataset.v && plan && plan.blind) addItem(blindNewItem(b.dataset.v, blindSeed(), plan.blind.pal, plan.W, plan.H)); };
+  mountSticks();
   q('#bItems').onclick = e => { const b = e.target.closest('button'); if (!b) return; sel = { kind: 'item', i: +b.dataset.v }; refreshOne(); overlay(); };
+  // ── 闲章：印文、朱文白文 ───────────────────────────────────────
+  // 不设字数上限的框：拼音打到一半就有四五个字母，设了上限中文就打不进去。画的时候只取头四个字。
+  q('#bSealT').oninput = e => { if (sel && sel.kind === 'item' && items()[sel.i] && items()[sel.i].id === 'seal') setItem(sel.i, { txt: e.target.value }, 'seal' + sel.i); };
+  q('#bSealF').onclick = e => { const b = e.target.closest('button'); if (b && sel && sel.kind === 'item') setItem(sel.i, { feel: b.dataset.v }); };
+  // ── 贴画：自己的透明底图 ───────────────────────────────────────
+  // 🔒 图只存在这台设备自己的存储里（cfg mySticks），不上传，拾句里也一张不带。
+  //    进来的时候缩到长边 900 以内（存得下、贴出来也够清楚），留着透明底。
+  function mountSticks(){
+    const head = document.createElement('div'); head.className = 'sub'; head.textContent = t('blind.g_stick');
+    const box = document.createElement('div'); box.className = 'chips'; box.id = 'bStick';
+    const note = document.createElement('p'); note.className = 'pkhint'; note.textContent = t('blind.stickNote');
+    q('#bAdd').append(head, box, note);
+    const list = () => cfg('mySticks') || [];
+    const paint = () => {
+      box.textContent = '';
+      const add = document.createElement('button'); add.dataset.act = 'add'; add.textContent = t('blind.stickAdd'); box.append(add);
+      for (const s of list()){
+        const b = document.createElement('button'); b.className = 'stk'; b.dataset.src = s.id; b.title = s.name;
+        const im = document.createElement('img'); im.src = s.data; im.alt = s.name;
+        const x = document.createElement('i'); x.dataset.del = s.id; x.textContent = '×'; x.title = t('blind.stickDel');
+        b.append(im, x); box.append(b);
+      }
+    };
+    const small = url => new Promise((res, rej) => {
+      const im = new Image();
+      im.onload = () => {
+        const k = Math.min(1, 900 / Math.max(im.naturalWidth, im.naturalHeight)); if (k === 1 && url.length < 900000) return res(url);
+        const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
+        const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(im, 0, 0, c.width, c.height); res(c.toDataURL('image/png'));
+      };
+      im.onerror = rej; im.src = url;
+    });
+    box.onclick = async e => {
+      const del = e.target.closest('[data-del]');
+      if (del){ setCfg('mySticks', list().filter(s => s.id !== del.dataset.del)); stickImgs.delete(del.dataset.del); paint(); draw(); return; }
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.act === 'add'){
+        const files = await pickFiles('image/*'); if (!files.length) return;
+        const now = list().slice(); let ok = 0, bad = 0;
+        for (const f of files){
+          if (now.length >= 40){ bad++; continue; }
+          try { const data = await small(await readFile(f, 'url')); now.push({ id: 's' + Date.now() + Math.floor(Math.random() * 1e4), name: f.name.replace(/\.[^.]+$/, '').slice(0, 24), data }); ok++; } catch { bad++; }
+        }
+        setCfg('mySticks', now); paint();
+        tip(bad ? t('blind.stickSome', { ok, bad }) : t('blind.stickOk', { ok }));
+        return;
+      }
+      if (!b.dataset.src || !(plan && plan.blind)) return;
+      const img = stickImg(b.dataset.src), put = () => { if (alive() && plan && plan.blind) addItem({ ...blindNewItem('sticker', blindSeed(), plan.blind.pal, plan.W, plan.H), src: b.dataset.src }); };
+      if (img && !(img.complete && img.naturalWidth)) img.onload = put; else put();
+    };
+    paint();
+    // 这一张上已经贴着的图：解出来了再画一遍（刚打开面板时图还没解完）
+    Promise.all(list().map(s => new Promise(r => { const i = stickImg(s.id); if (i && !i.complete){ i.addEventListener('load', r); i.addEventListener('error', r); } else r(); }))).then(() => { if (alive() && st.blind && items().some(it => it.id === 'sticker')) draw(); });
+  }
   q('#bSwap').onclick = e => {
     const b = e.target.closest('button'); if (!b || !sel) return;
     // 换形状：位置、大小、角度、颜色都留着，只换它是什么
@@ -350,13 +413,16 @@ function mountBlind({ resume, mask, st, draw, repaint, sync, alive, tip, keep, k
     const layer = sel.kind === 'layer', it = layer ? null : B.items[sel.i], row = k => one.querySelector(`.fs[data-k="${k}"]`);
     q('#bOneName').textContent = layer ? t('blind.l_' + B.layers[sel.i].role) : t('bs.' + it.id);
     q('#bOneDel').textContent = layer ? t('blind.home') : t('blind.del');
-    q('#bSwapBox').hidden = layer || it.id === 'thread'; q('#bLineBox').hidden = layer || it.id !== 'thread';
+    q('#bSwapBox').hidden = layer || it.id === 'thread' || it.id === 'seal' || it.id === 'sticker'; q('#bLineBox').hidden = layer || it.id !== 'thread';
+    row('txt').hidden = layer || it.id !== 'seal'; q('#bSealF').hidden = layer || it.id !== 'seal';
+    q('#bDots').style.display = !layer && it.id === 'sticker' ? 'none' : '';
     q('#bFront').parentElement.hidden = layer;
     row('rot').hidden = layer;
     row('t').hidden = layer || !['thread', 'torn', 'brush', 'band', 'frost', 'reed', 'mosaic'].includes(it.id);
     const mv = layer ? ((st.blind.move || {})[sel.i] || {}) : null, dots = cur => { const d = q('#bDots'); d.textContent = ''; for (const k of ['i', 'a', 'b', 'g', 'w', '#b41f2b']){ const b = chip(d, k, '', cur === k); b.style.background = bCol(plan.blind.pal, k); } const ck = document.createElement('input'); ck.type = 'color'; ck.value = bToHex(bCol(plan.blind.pal, cur || 'i')); ck.oninput = () => (layer ? moveLayer(sel.i, { c: ck.value }, 'lc' + sel.i) : setItem(sel.i, { c: ck.value }, 'col' + sel.i)); d.append(ck); };
     if (layer){ row('r').querySelector('input').value = 50 + Math.log2(mv.k || 1) * 25; row('a').querySelector('input').value = (mv.a === undefined ? 1 : mv.a) * 100; dots(mv.c); markItems(); return; }
     if (it.id === 'thread'){ const f = q('#bFeel'), m = q('#bMode'); f.textContent = m.textContent = ''; for (const k of ['line', 'yarn']) chip(f, k, t('blind.f_' + k), (it.feel || 'line') === k); for (const k of B_LINE_MODES) chip(m, k, t('blind.m_' + k), it.mode === k); }
+    if (it.id === 'seal'){ const f = q('#bSealF'), box = q('#bSealT'); f.textContent = ''; for (const k of ['zhu', 'bai']) chip(f, k, t('blind.seal_' + k), (it.feel || 'zhu') === k); if (mask.getRootNode().activeElement !== box) box.value = it.txt || ''; }
     row('r').querySelector('input').value = fromR(it.r); row('rot').querySelector('input').value = Math.round(((it.rot || 0) * 180 / Math.PI + 540) % 360 - 180);
     row('a').querySelector('input').value = (it.a === undefined ? 1 : it.a) * 100; row('t').querySelector('input').value = (it.t || 6) / maxT(it) * 100;
     q('#bFront').textContent = it.front ? t('blind.toBack') : t('blind.toFront');

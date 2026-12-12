@@ -62,8 +62,10 @@ function bLch(hex){
 }
 const bLookOk = (k, pal) => { const dark = pal.m === 'night', [, c, h] = bLch(pal.g); return !(k.id === 'negative' && c > .012 && bHueIn(h, 18, 165)) && !(k.tone === 'light' && dark) && !(k.tone === 'dark' && !dark) && !(k.chroma && c < k.chroma); };
 // 给每套气氛发一个号，取合得上这套颜色的头一个 —— 换颜色的时候，气氛尽量不跟着跳
-function bLook(pal, rnd, id){
-  const roll = BLIND_LOOKS.map(k => ({ k, v: Math.pow(rnd(), 1 / k.w) })).sort((a, b) => b.v - a.v);
+// 🔒 since ＝ 这套气氛是盒子第几版才有的（0.24 起新添的写 4）。老盒子掷的时候不看它们 ——
+//    同一颗种子、同一版盒子，哪天拆都是同一张。号照发（每套都掷一下），所以前头那些的号不变。点名要的不管这个。
+function bLook(pal, rnd, id, v){
+  const roll = BLIND_LOOKS.map(k => ({ k, v: Math.pow(rnd(), 1 / k.w) })).sort((a, b) => b.v - a.v).filter(r => !r.k.since || v >= r.k.since);
   return (id && BLIND_LOOKS.find(k => k.id === id)) || (roll.find(r => bLookOk(r.k, pal)) || roll[0]).k;
 }
 
