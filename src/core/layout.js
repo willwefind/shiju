@@ -79,6 +79,7 @@ function chrome(st, COL, availH, mk){
 }
 
 function planPages(st, mk){
+  st = maskView(st);                                                 // 打了码的字先换掉：后头谁也拿不到原字
   if (st.blind){ const p = planBlind(st, mk); if (p) return p; }     // 没有字可排就照常
   const S = SIZES[st.orient] || SIZES.portrait;
   const COL0 = S.w - S.pad * 2;

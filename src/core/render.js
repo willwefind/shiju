@@ -14,6 +14,7 @@ function drawGround(ctx, st, W, H, idx){
 }
 
 function renderPage(canvas, st, plan, idx){
+  st = maskView(st);
   if (plan.blind) return renderBlind(canvas, st, plan, idx);
   const { S, W, H, COL, box, stack, pages, ch, title } = plan;
   const ctx = canvas.getContext('2d');
@@ -25,6 +26,7 @@ function renderPage(canvas, st, plan, idx){
   // 判据必须用「调完亮度之后」的纸色，不然纸调暗了这些还留在浅色上。
   const mean = paperMean(st.paper, st.paperLight);
   const dark = relLum(mean) < 0.34;
+  MASK_NOW = { style: maskStyleOf(st), ground: plan.ground ? MASK_NOW.ground : rgb2css(mean) };      // 盲盒的内页跟着封面的底色
   // 题头/出处/日期/线的颜色：auto 就跟着纸深浅走，指定了就用指定的
   const custom = st.metaInk && st.metaInk !== 'auto' ? inkOf(st.metaInk) : null;
   const grey = custom || (dark ? 'rgba(248,245,238,.62)' : GREY);

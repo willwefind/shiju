@@ -51,7 +51,10 @@ function bClauses(text){
 }
 
 const B_STOP = new Set([...'的了是在我你他她它们这那和与就也都不有没很又再把被让给到从向对于而且但或之其着过吗呢吧啊呀哦哪什么怎一个上下里来去说要会能可以还只才因为所以如果虽然已经自己什么时候没有我们你们他们']);
-function bWords(text){
+// v3：整个词是虚的（「不用」「这些」「没有」），也不拿去当巨字 —— 早先「不用」里的「用」当过一回整张的主角
+const B_STOP_WORDS = new Set('不用 不要 不是 不会 不能 不必 没有 可以 已经 这些 那些 这个 那个 一些 一点 什么 怎么 这样 那样 只是 还是 就是 但是 因为 所以 如果 虽然 然后 时候 自己 知道 觉得 起来 出来 进来 过来 过去 下来 上来 一样 一直 一下 一切 有些 有人 有点 我们 你们 他们 她们 它们'.split(' '));
+const B_STOP3 = new Set([...'用些该将已曾便即则乃亦']);
+function bWords(text, v3){
   const keep = [];
   try {
     const seg = new Intl.Segmenter('zh', { granularity: 'word' });
@@ -62,13 +65,14 @@ function bWords(text){
       if (len < 1 || len > 2) continue;
       if ([...w].every(c => B_STOP.has(c))) continue;
       if (len === 1 && B_STOP.has(w)) continue;
+      if (v3 && (B_STOP_WORDS.has(w) || [...w].every(c => B_STOP.has(c) || B_STOP3.has(c)))) continue;
       keep.push({ t: w, w: len === 2 ? 3 : 2 });
     }
   } catch {}
   return keep;
 }
 const B_THIN = '一二三十丁了人入八小不卜刁几儿乙厂';
-const bDense = t => [...t].find(c => !B_THIN.includes(c)) || null;
+const bDense = t => [...t].find(c => !B_THIN.includes(c) && c !== MASK_CH) || null;      // 打了码的字不当巨字（那是一整块黑）
 function bWeighted(rnd, list){
   const sum = list.reduce((a, x) => a + (x.w || 1), 0);
   let r = rnd() * sum;
@@ -100,7 +104,10 @@ function bHero(st, clauses, rnd){
     const units = bUnits(title).filter(u => !u.punct).map(u => ({ ...u, src: 'title' }));
     if (units.length && units.length <= 12) cands.push({ t: title, units, w: 5, title: true });
   }
-  const src = st.text || '', many = clauses.length > 6, judge = c => many ? bJudge(src, c) : 1;
+  // v3：短的也过一遍「像不像话」（收着用）。早先只有长文才问，两句话的时候「人的本子里」「本子里」这种半截话
+  //     跟「路还在脚下」机会一样大。
+  const v3 = (st.blind || {}).v >= 3, src = st.text || '', many = clauses.length > 6, judge = c => many ? bJudge(src, c) : v3 ? Math.max(.3, Math.min(2, bJudge(src, c))) : 1;
+  const whole = v3 && !many && clauses.some(c => c.n >= 2 && c.n <= 10);      // 有现成的整句可挑
   for (const c of clauses)
     if (c.n >= 2 && c.n <= (many ? 12 : 10)) cands.push({ t: c.t, units: c.units, w: (c.n <= 7 ? 2 : many ? 1.5 : 1) * (c.n < 4 && many ? .5 : 1) * judge(c) });
   // 整句太长的，从句尾往回取几个词（「……肩上那一点没化的雪」取「没化的雪」）
@@ -109,7 +116,8 @@ function bHero(st, clauses, rnd){
       const ws = [...new Intl.Segmenter('zh', { granularity: 'word' }).segment(c.t)].map(q => q.segment).filter(q => q.trim()); let n = 0;
       for (let i = ws.length - 1; i > 0; i--){
         n += bUnits(ws[i]).length; if (n > 8) break;
-        if (n >= 2 && !B_STOP.has(ws[i][0])) cands.push({ t: c.units.slice(-n).map((u, q) => (q && u.sp ? ' ' : '') + u.t).join(''), units: c.units.slice(-n), w: (n >= 3 && n <= 6 ? 2 : 1) * (many ? (n < 4 ? .15 : .6) : 1) });
+        if (v3 && /[个位只条张本件名]$/.test(ws[i - 1])) continue;                 // 「一个｜人的本子里」：量词后头那个字是被数的东西，从这儿起头就是半截
+        if (n >= 2 && !B_STOP.has(ws[i][0])) cands.push({ t: c.units.slice(-n).map((u, q) => (q && u.sp ? ' ' : '') + u.t).join(''), units: c.units.slice(-n), w: (n >= 3 && n <= 6 ? 2 : 1) * (many ? (n < 4 ? .15 : .6) : 1) * (whole ? .18 : 1) });
       }
     } catch {}
   }
@@ -117,6 +125,8 @@ function bHero(st, clauses, rnd){
     const c = clauses.reduce((a, b) => (b.n < a.n ? b : a));
     cands.push({ t: c.units.slice(0, 8).map((u, q) => (q && u.sp ? ' ' : '') + u.t).join(''), units: c.units.slice(0, 8), w: 1 });
   }
+  // 打了码的字当主角，就是一张大黑条：全是码的几乎不挑，带着码的少挑
+  for (const c of cands){ const k = c.units.filter(u => u.t === MASK_CH).length; if (k) c.w *= k >= c.units.length ? .02 : .35; }
   return cands.length ? bWeighted(rnd, cands) : null;
 }
 function spansOfText(spans, text){
@@ -211,7 +221,7 @@ function bPaletteForPaper(st, paper, light, rnd, ownInk){
   return { id: 'paper', paper, light, g, i: ink, a: take(), b: take(), m: dark ? 'night' : 'clear' };
 }
 // 一套颜色有多少机会：泥不掷，灰扑扑的少掷，刺眼的少掷（面板上照样点得到）
-function bPalW(p){
+function bPalW(p, v3){
   const [L, C, h] = bLch(p.g);
   if (L < .45 && C > .012 && bHueIn(h, 26, 165)) return 0;        // 暗褐、暗橄榄
   if (L < .38 && C < .075 && bHueIn(h, 292, 335)) return .12;      // 发灰的暗紫
@@ -219,14 +229,16 @@ function bPalW(p){
   if (L > .26 && L < .74 && C < (L < .36 ? .028 : .035)) return 0;                  // 不黑不白的灰
   if (bHueIn(h, 80, 112) && L < .86 && C > .05) return 0;       // 芥末
   if (bHueIn(h, 98, 136) && C > .13) return 0;                    // 荧光黄绿
-  if (C > .165) return L > .88 ? .05 : .3;                        // 荧光
+  if (C > .165) return L > .88 ? .05 : v3 ? .15 : .3;             // 荧光
+  if (v3 && C > .125 && L > .55 && L < .88) return .45;           // v3：又艳又不深不浅的一整张底（电光青、宝蓝），少掷
   return p.src === 'first' ? 1.3 : bIsQuiet(p) ? 2.2 : 1;
 }
 function bPalette(st, rnd, own){
+  const v3 = (st.blind || {}).v >= 3;
   if (own.paper) return bPaletteForPaper(st, st.paper, st.paperLight, rnd, own.ink);
   const ps = packs(), k = rnd(), src = k < .3 ? 'first' : k < .5 ? 'cn' : k < .66 ? 'jp' : k < .82 ? 'intl' : 'tune';
   if (ps.length && !own.ink && rnd() < .1) return bPaletteForPaper(st, 'pk:' + ps[Math.floor(rnd() * ps.length)].key, 0, rnd, false);      // 偶尔铺一张装好的真纸
-  let pal = src === 'tune' ? bTune(rnd) : { ...bWeighted(rnd, B_PALETTES.filter(p => p.src === src && bPalW(p)).map(p => ({ p, w: bPalW(p) }))).p };
+  let pal = src === 'tune' ? bTune(rnd, v3) : { ...bWeighted(rnd, B_PALETTES.filter(p => p.src === src && bPalW(p, v3)).map(p => ({ p, w: bPalW(p, v3) }))).p };
   if (own.ink){
     const c = bHex(shade(hex2rgb(inkOf(st.ink)), (st.inkLight || 0) / 100));
     // 指定了自己的墨，底就得让墨：挑一张读得出来的
@@ -237,6 +249,6 @@ function bPalette(st, rnd, own){
     pal.i = c;
   }
   pal.m = relLum(hex2rgb(pal.g)) < .3 ? 'night' : 'clear';
-  return own.ink ? pal : bClean2(pal);
+  return own.ink ? pal : bClean2(pal, v3);
 }
 

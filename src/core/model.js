@@ -3,6 +3,11 @@
 // ════════════════════════════════════════════════════════════════════
 const DEF = {
   paper: 'rice', font: 'auto', fontSize: 46, ink: 'black',
+  maskStyle: 'bar',     // 打码的样式（mask.js 的 MASK_STYLES）。面板的习惯，不进版式
+  maskNames: [],        // 名字打码：这几个词，正文、标题、出处里出现几次盖几次。记在本机，下回打开还在
+  maskOpen: false,      // 面板上「打码」那一小块是展开还是收着
+  pickTab: 'style',     // 选字小条停在哪一页：style 改样式 / mask 打码
+  autoFs: true,         // 排信纸：字少的时候字号自动放大（面板上字号旁边那颗「自动」）。只是面板的习惯，不进版式
   orient: 'portrait', pages: 'auto',
   weight: 0,            // 字重：0 常规 / 1 中 / 2 粗
   latinFont: 'none',    // 西文字体：拼在中文字体前面，只接管拉丁字母和数字

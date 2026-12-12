@@ -232,16 +232,31 @@ function mountFrame({ mask, resume, alive, onTab, onMode, moved }){
   // 安卓按返回收键盘，焦点还在框里，屏一长回来也就还原 —— 认焦点的话会卡在打字的样子里出不来
   const vv = window.visualViewport, touch = () => { try { return matchMedia('(pointer: coarse)').matches; } catch { return false; } };
   let base = vv ? vv.height : 0, wide = vv ? vv.width : 0, typeT = 0;
+  // 🔒 正在打字的那个框，得在看得见的地方。这是一条总规矩，管面板里现在和以后所有的输入框：
+  //    键盘的事修过好几回（面板钉住 visual viewport、打字时别的先退下），修的都是「面板塞进剩下的那块屏」，
+  //    没人管「你正在写的那个框在不在那块屏里」。浏览器自己会在点进去的那一下把框滚出来，可那时候键盘还没升完、
+  //    我们也还没重排；一重排，侧栏矮了一大截，框又到了外头。正文框和标题排在最上面，所以一直没露馅；
+  //    排在底下的（出处、日期、题头、打码的名字）全凭运气。现在：每回重排完，把它滚回来。
+  // reveal(el, pad, most)：只动面板自己那一栏的滚动，不动页面。most ＝ 高的东西只保它顶上这么多（选字小条）
+  const reveal = (el, pad = 14, most = 0) => {
+    const pb = q('#pbody'); if (!alive() || !pb || !el || !pb.contains(el)) return;
+    const a = pb.getBoundingClientRect(); if (a.height < 40) return;
+    const b = el.getBoundingClientRect(), bot = most ? Math.min(b.bottom, b.top + most) : b.bottom;
+    if (bot > a.bottom - pad) pb.scrollTop += bot - (a.bottom - pad);
+    const top = el.getBoundingClientRect().top; if (top < a.top + pad) pb.scrollTop -= a.top + pad - top;
+  };
   const typing = () => {
     clearTimeout(typeT); typeT = setTimeout(() => {
       if (!alive() || !vv) return;
       if (Math.abs(vv.width - wide) > 40){ wide = vv.width; base = vv.height; } base = Math.max(base, vv.height);
-      const el = mask.getRootNode().activeElement, on = small() && touch() && !!el && el.matches && el.matches('textarea,input[type=text],input[type=number]') && vv.height < base * .82;
+      const el = mask.getRootNode().activeElement, field = !!el && el.matches && el.matches('textarea,input[type=text],input[type=number]'), on = small() && touch() && field && vv.height < base * .82;
       mask.classList.toggle('typing', on);
+      // 重排是带过渡的（侧栏的高要走四分之一秒）：马上滚一回，走完再滚一回
+      if (field && small()){ const back = () => { if (mask.getRootNode().activeElement === el) reveal(el); }; requestAnimationFrame(back); setTimeout(back, 320); }
     }, 90);
   };
   if (vv) vv.addEventListener('resize', typing);
   q('.side').addEventListener('focusin', typing); q('.side').addEventListener('focusout', typing);
   q('.view').addEventListener('pointerdown', () => { const el = mask.getRootNode().activeElement; if (mask.classList.contains('typing') && el && el.blur) el.blur(); });
-  return { dispose(){ clearTimeout(typeT); if (vv) vv.removeEventListener('resize', typing); if (mq) try { mq.removeEventListener('change', home); } catch {} }, setMode, show, shut, pop, sheet, tab: () => tab, mode: () => mode, state: () => ({ last, sh: mask.dataset.sh }) };
+  return { dispose(){ clearTimeout(typeT); if (vv) vv.removeEventListener('resize', typing); if (mq) try { mq.removeEventListener('change', home); } catch {} }, setMode, show, shut, pop, sheet, reveal, tab: () => tab, mode: () => mode, state: () => ({ last, sh: mask.dataset.sh }) };
 }

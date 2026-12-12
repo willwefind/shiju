@@ -151,9 +151,9 @@ const BLIND_LONG = [
     const { R, P, I, maybe, pal, A, u } = B, w = A.w * R(.7, 1), x = A.x + (A.w - w) * P([0, 1]), p0 = B.paras[0], cap = B.core[0], us = bUnits(p0.t).slice(1).map(q => ({ ...q, at: q.at + p0.at })), role = bRole(B), rest = B.paras.slice(1);
     for (let m = P([4, 5, 6]); m >= 3; m--) for (let s = 34; s >= 23; s--){
       const pitch = s * 1.85, capS = pitch * (m - 1) + s, lines = []; if (capS > w * .5) continue; let i = 0; for (; i < 60; i++) lines.push({ x0: i < m ? capS + s * .9 : 0, x1: w, y: i * pitch });
-      const flow = bFlow(B, us, s, lines, 'body'); if (!flow) continue;
+      const flow = bFlow(B, us, s, lines, 'body', 0, { tail: false }); if (!flow) continue;
       // 第一段撑不满首字的高，后面几段接着绕
-      let used = lines.filter(q => q.n).length, done = [...flow], next = 0; while (used < m && next < rest.length){ const q = rest[next++], ul = bUnits(q.t).map(k => ({ ...k, at: k.at + q.at })), ls = []; for (let j = used; j < 60; j++) ls.push({ x0: j < m ? capS + s * .9 : 0, x1: w, y: j * pitch }); const f = bFlow(B, ul, s, ls, 'body'); if (!f) break; done = done.concat(f); used += ls.filter(k => k.n).length; }
+      let used = lines.filter(q => q.n).length, done = [...flow], next = 0; while (used < m && next < rest.length){ const q = rest[next++], ul = bUnits(q.t).map(k => ({ ...k, at: k.at + q.at })), ls = []; for (let j = used; j < 60; j++) ls.push({ x0: j < m ? capS + s * .9 : 0, x1: w, y: j * pitch }); const f = bFlow(B, ul, s, ls, 'body', 0, { tail: false }); if (!f) break; done = done.concat(f); used += ls.filter(k => k.n).length; }
       const h1 = Math.max(m, used) * pitch, t = bStack(B, rest.slice(next), w, s, { lead: 1.85, gap: .6, style: role }), all = h1 + (rest.length > next ? s * .5 + t.flow : 0); if (all > A.h) continue;
       const y = A.y + (A.h - all) * P([0, .4, 1]), l = B.layer('body', { read: true }); for (const g of done) B.glyph(l, g.u, x + g.x, y + g.y + s / 2, s, { f: 'body', c: pal.i });
       bPlace(B, l, t.lines, { x, y: y + h1 + s * .5, w, h: 0 }, false); B.glyph(B.layer('hero', { read: true }), cap, x + capS / 2, y + capS / 2, capS, { c: P([pal.i, B.inkAccent]) });

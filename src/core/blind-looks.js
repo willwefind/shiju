@@ -92,9 +92,10 @@ function bAnchor(pal){
 // 淡字用的颜色：点睛跟底隔得远的话（靛底上的琥珀），一淡就成了泥，换成底自己那一家的
 const bKin = pal => { const [L] = bLch(pal.g), [, , ha] = bLch(pal.a), h = bAnchor(pal); return bHueGap(ha, h) < 50 ? pal.a : L < .5 ? bOklch(.74, .1, bDarkHue(h)) : bOklch(.5, .11, h); };
 // 点睛、副色也不许是泥：橄榄、土褐的，换成同一张底上立得住的朱或靛
-function bClean2(pal){
+// v3：暗底上的荧光黄绿（黑底配一行荧光绿）也算 —— 它不暗，早先那条「L < .66」拦不住它
+function bClean2(pal, v3){
   const h = bAnchor(pal), dark = pal.m === 'night', gap = bHueGap(h, 24), swap = () => bToward(dark ? bOklch(.74, .13, gap > 40 ? 30 : 262) : gap > 40 ? bOklch(.54, .18, 28) : bOklch(.42, .13, 262), pal.g, 2.8);
-  const bad = c => { const [L, C, q] = bLch(c); return L < .66 && C > .02 && C < .15 && bHueIn(q, 58, 138); }, q = { ...pal };
+  const bad = c => { const [L, C, q] = bLch(c); return (L < .66 && C > .02 && C < .15 && bHueIn(q, 58, 138)) || (!!v3 && dark && L >= .66 && C > .12 && bHueIn(q, 95, 146)); }, q = { ...pal };
   if (bad(q.a)) q.a = bad(q.b) ? swap() : q.b; if (bad(q.b)) q.b = q.a === pal.b ? swap() : bMix(q.a, q.i, .45);
   return q;
 }

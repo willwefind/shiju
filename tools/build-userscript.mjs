@@ -29,6 +29,7 @@ export const ORDER = [
   'core/papers.js',          // 纸：程序化生成/素材包（含 installPack）/代表色
   'core/typeset.js',         // 避头尾/引号变色/竖排
   'core/spans.js',           // 局部样式：选中的字单独的字号/字体/颜色
+  'core/mask.js',            // 打码：有些字不给人看（排版之前就换掉，原字不上画布）
   'core/paginate.js',        // 正文压流/分页装箱
   'core/layout.js',          // titleBlock/chrome/planPages —— 排版计划
   'core/render.js',          // renderPage —— 把一页画到 canvas

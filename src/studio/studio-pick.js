@@ -12,14 +12,45 @@ const PICK_CSS = `
 .ta .bk{position:absolute;left:0;top:0;bottom:0;overflow:hidden;border:1px solid transparent;pointer-events:none}
 .ta .bk div{padding:8px;color:transparent}
 .ta .bk .x{background:rgba(214,158,72,.34)}
+.ta .bk .m{background:rgba(128,128,128,.55);border-radius:2px}
+.ta .bk .m.x{background:rgba(170,140,100,.7)}
+.mk [hidden],.pkbox [hidden]{display:none}
+.mk{margin-top:8px;border:1px solid var(--line);border-radius:5px;font-size:11px;color:var(--dim)}
+.mkh{display:flex;width:100%;align-items:center;gap:8px;border:0;background:transparent;color:var(--fg);font-size:12px;padding:8px 9px;cursor:pointer;text-align:left}
+.mkh i{flex:1;min-width:0;font-style:normal;font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mkh b{font-weight:400;color:var(--dim);transition:transform .15s}
+.mkh[aria-expanded=true] b{transform:rotate(90deg)}
+.mkb{padding:2px 9px 10px}
+.mkr{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.mkr + .mkr,.mkb > * + *{margin-top:8px}
+.mkr input[type=text]{flex:1;min-width:0;border:1px solid var(--line);border-radius:4px;padding:6px 8px;font:12px inherit;color:var(--fg);background:var(--field)}
+.mkr button{border:1px solid var(--line);background:var(--btn);color:var(--fg);border-radius:3px;font-size:11px;padding:5px 9px;cursor:pointer}
+.mkr button:disabled{opacity:.4;cursor:default}
+.mkr button[aria-pressed=true]{background:var(--on-bg);color:var(--on-fg);border-color:var(--on-bg)}
+.mkr button.mkname::after{content:' ×';opacity:.55}
+.mks{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.mks button{display:flex;flex-direction:column;align-items:center;gap:3px;border:1px solid var(--line);background:var(--btn);color:var(--dim);border-radius:4px;font-size:10px;padding:5px 2px 4px;cursor:pointer;min-width:0}
+.mks canvas{width:100%;max-width:64px;height:auto;display:block}
+.mks button[aria-pressed=true]{outline:2px solid var(--on-bg);outline-offset:1px;color:var(--fg)}
+.mkn{margin:0;line-height:1.5}
+.pkend{display:flex;justify-content:flex-end;margin-top:9px}
+/* 🔒 选区正下方那一段不放能点的东西。手机上选中文字，系统要在那儿放两个把手（安卓的水滴往下挂三四十像素），
+   有时候「拷贝 | 全选」那一条也弹在下面 —— 跟「摘」被它盖住是同一回事。
+   所以小条的头一行只是一句「只改「…」」（盖住了也不耽误事），能点的页签从第二行起。 */
+.pktabs{display:flex;margin-bottom:9px;border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.pktabs button{flex:1 1 0;border:0;background:var(--btn);color:var(--dim);font-size:12px;padding:6px 8px;cursor:pointer}
+.pktabs button + button{border-left:1px solid var(--line)}
+.pktabs button[aria-pressed=true]{background:var(--on-bg);color:var(--on-fg)}
+@media (pointer: coarse){ .pick{margin-top:10px} .pkh{min-height:30px} .pktabs button{padding:11px 8px} }
 .pick[hidden],.pick [hidden],.pkhint[hidden],.pkhint [hidden]{display:none}
 .pick{margin-top:6px}
 .pkbox{border:1px solid var(--on-bg);border-radius:5px;padding:9px;background:var(--field)}
 .pkh{display:flex;align-items:center;gap:8px;margin-bottom:7px;font-size:11px;color:var(--dim)}
 .pkh b{flex:1;min-width:0;font-weight:400;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pkh button,.pkf{border:1px solid var(--line);background:var(--btn);color:var(--fg);border-radius:3px;
+.pkh button,.pkf,.pkend button{border:1px solid var(--line);background:var(--btn);color:var(--fg);border-radius:3px;
      font-size:11px;padding:3px 8px;cursor:pointer;flex:0 0 auto}
-.pkh button:disabled{opacity:.4;cursor:default}
+.pkh button:disabled,.pkend button:disabled{opacity:.4;cursor:default}
+.pkh button[aria-pressed=true]{background:var(--on-bg);color:var(--on-fg);border-color:var(--on-bg)}
 .pkinks{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:9px}
 .pkinks button{width:20px;height:20px;border-radius:50%;border:1px solid rgba(128,128,128,.4);padding:0;cursor:pointer}
 .pkinks button.same{width:auto;height:22px;border-radius:3px;border-color:var(--line);background:var(--btn);
@@ -36,16 +67,40 @@ const PICK_CSS = `
   .pkinks button{width:28px;height:28px}
   .pkinks button.same{height:30px;padding:0 10px}
   .pkinks input{width:36px;height:30px}
-  .pkh button{padding:8px 11px}
+  .pkh button,.pkend button{padding:8px 11px}
   .pkf{padding:11px 9px}
+  .mkr button{padding:8px 11px}
+  .mkr input[type=text]{padding:9px 8px;font-size:14px}
+  .mkh{padding:11px 9px}
 }
 `;
+
+// 打码那一小块：常驻在内容框下面，平时收着，只露一句「盖着几个名字」。
+// 它跟「选中改样式」不是一类东西 —— 名字是记住的、会自己生效的设置，所以得一直看得见正在盖谁；
+// 也得能不选字就加一个名字。样子用小图挑：「纸条」「雾」不看一眼不知道长什么样。
+const maskHtml = () => `
+  <div class="mk" id="mk">
+    <button class="mkh" id="mkHead" aria-expanded="false"><span>${t('mask.title')}</span><i id="mkSum"></i><b>›</b></button>
+    <div class="mkb" id="mkBody" hidden>
+      <div class="mkr"><input type="text" id="mkIn" maxlength="24" placeholder="${t('mask.in')}"><button id="mkAdd">${t('mask.add')}</button></div>
+      <div class="mkr" id="mkNames"></div>
+      <div class="mkr" id="mkOffRow"><button id="mkOff">${t('mask.off')}</button></div>
+      <div class="mks" id="mkStyle">${MASK_STYLES.map(v => `<button data-v="${v}"><canvas width="128" height="52"></canvas><span>${t('mask.' + v)}</span></button>`).join('')}</div>
+      <p class="mkn">${t('mask.note')}</p>
+    </div>
+  </div>`;
 
 // 面板 HTML 里的那一块（摆在内容框下面；选中的是标题时会挪到标题框下面）
 const pickHtml = () => `
   <div class="pick" id="pick" hidden>
     <div class="pkbox">
-      <div class="pkh"><b id="pkWhat"></b><button id="pkClear">${t('pick.clear')}</button></div>
+      <div class="pkh"><b id="pkWhat"></b></div>
+      <div class="pktabs" id="pkTab"><button data-v="style">${t('pick.tabStyle')}</button><button data-v="mask">${t('pick.tabMask')}</button></div>
+      <div id="pkPaneMask" hidden>
+        <div class="mkr"><button id="pkMask">${t('pick.mask')}</button><button id="pkMaskAll">${t('pick.maskAll')}</button></div>
+        <p class="mkn" style="margin-top:8px;font-size:11px;color:var(--dim)">${t('pick.maskNote')}</p>
+      </div>
+      <div id="pkPaneStyle">
       <div class="fs">
         <input type="range" id="pkS" min="20" max="140" step="1">
         <input type="number" id="pkSn" min="12" max="300" step="1">
@@ -56,6 +111,8 @@ const pickHtml = () => `
       <div class="pkinks" id="pkInk"></div>
       <button class="pkf" id="pkF"><span></span><i></i></button>
       <div class="flist" id="pkFl" hidden></div>
+      <div class="pkend"><button id="pkClear">${t('pick.clear')}</button></div>
+      </div>
     </div>
     <div class="sub" id="pkRest"></div>
   </div>`;
@@ -63,7 +120,7 @@ const pickHtml = () => `
 // deps: { mask, st, draw, alive, fillFonts }
 //   fillFonts(box, firstLabel, withSys) —— 列出能用的字，跟「标题字体」那一列是同一份
 // 返回 { edited(which), refresh(), drop(), dispose() }
-function mountPick({ mask, st, draw, alive, fillFonts }){
+function mountPick({ mask, st, draw, alive, fillFonts, reveal }){
   const q = s => mask.querySelector(s);
   const bar = q('#pick'), fl = q('#pkFl'), ta = q('#t'), bk = q('.ta .bk'), bkIn = q('.ta .bk div');
   const FIELDS = {
@@ -81,16 +138,19 @@ function mountPick({ mask, st, draw, alive, fillFonts }){
   const paintBack = () => {
     const text = ta.value, n = text.length;
     const marks = spansToMarks(st.spans, n);
+    const hid = maskBits(text, st.spans, maskNamesOf(st));      // 打了码的字（选中打的 + 名字带出来的）：框里垫一块灰
     const on = cur && cur.f === FIELDS.body ? cur : null;
     const picked = i => !!on && i >= on.a && i < on.b;
     bkIn.textContent = '';
     for (let i = 0; i < n;){
       let j = i + 1;
-      while (j < n && sameMark(marks[i], marks[j]) && picked(i) === picked(j)) j++;
+      while (j < n && sameMark(marks[i], marks[j]) && picked(i) === picked(j) && hid[i] === hid[j]) j++;
       const seg = document.createElement('span');
       seg.textContent = text.slice(i, j);
-      if (marks[i]) seg.style.boxShadow = `inset 0 -2px 0 ${marks[i].ink ? inkOf(marks[i].ink) : 'rgba(199,113,12,.86)'}`;
-      if (picked(i)) seg.className = 'x';
+      const styled = marks[i] && Object.keys(marks[i]).some(k => k !== 'mask');
+      if (styled) seg.style.boxShadow = `inset 0 -2px 0 ${marks[i].ink ? inkOf(marks[i].ink) : 'rgba(199,113,12,.86)'}`;
+      if (hid[i]) seg.className = 'm';
+      if (picked(i)) seg.className = hid[i] ? 'm x' : 'x';
       bkIn.append(seg);
       i = j;
     }
@@ -172,7 +232,50 @@ function mountPick({ mask, st, draw, alive, fillFonts }){
   q('#pkSn').onchange = e => { if (e.target.value !== '') setSize(e.target.value); refresh(); };
   q('#pkA').oninput = e => put({ alpha: +e.target.value >= 100 ? null : +e.target.value / 100 });
   q('#pkW').onclick = e => { const b = e.target.closest('button'); if (b) put({ weight: +b.dataset.v }); };
-  q('#pkClear').onclick = () => put({ size: null, font: null, ink: null, weight: null, alpha: null });
+  q('#pkClear').onclick = () => put({ size: null, font: null, ink: null, weight: null, alpha: null, mask: null });
+  // ── 打码 ───────────────────────────────────────────────────────
+  // 「打码」只盖选中的这一处；「全文都打」把这几个字记成一个名字：正文、标题、出处里出现几次盖几次，下回打开还记得。
+  const pickedWord = () => { if (!cur) return ''; const w = cur.f.el.value.slice(cur.a, cur.b).trim(); return w && w.length <= 24 && !/\n/.test(w) ? w : ''; };
+  // 记住的名字（不管这一张盖不盖）。「这一张先不盖名字」只是这一回的事，不记进存储
+  const rawNames = () => (Array.isArray(st.maskNames) ? st.maskNames : []).map(n => String(n || '').trim()).filter(Boolean);
+  const setNames = list => { st.maskNames = list; setCfg('maskNames', list); refresh(); draw(); };
+  const addName = w => { w = String(w || '').trim(); if (!w || w.length > 24 || /\n/.test(w) || rawNames().includes(w)) return false; st.maskNamesOff = false; setNames(rawNames().concat([w])); return true; };
+  q('#pkMask').onclick = () => put({ mask: now.mask && !now.mixed.mask ? null : 1 });
+  q('#pkMaskAll').onclick = () => addName(pickedWord());
+  q('#mkNames').onclick = e => { const b = e.target.closest('button'); if (b) setNames(rawNames().filter(n => n !== b.dataset.n)); };
+  q('#mkAdd').onclick = () => { if (addName(q('#mkIn').value)) q('#mkIn').value = ''; };
+  q('#mkIn').addEventListener('keydown', e => { if (e.key === 'Enter'){ e.preventDefault(); q('#mkAdd').onclick(); } });
+  q('#mkOff').onclick = () => { st.maskNamesOff = !st.maskNamesOff; refresh(); draw(); };
+  q('#mkStyle').onclick = e => { const b = e.target.closest('button'); if (!b) return; st.maskStyle = b.dataset.v; setCfg('maskStyle', b.dataset.v); refresh(); draw(); };
+  let mkOpen = !!cfg('maskOpen');
+  q('#mkHead').onclick = () => { mkOpen = !mkOpen; setCfg('maskOpen', mkOpen); refresh(); };
+  // 小条的两页：改样式 ／ 打码。停在上回用的那一页
+  let tab = cfg('pickTab') === 'mask' ? 'mask' : 'style';
+  q('#pkTab').onclick = e => { const b = e.target.closest('button'); if (!b) return; tab = b.dataset.v; setCfg('pickTab', tab); fl.hidden = true; refresh(); };
+  // 七种码的小样：用面板自己的墨色，照真的画法画三个字那么长的一截
+  let thumbStamp = '';
+  const paintThumbs = () => {
+    const cs = getComputedStyle(q('#mk')), fg = (cs.getPropertyValue('--fg') || '#222').trim(), bg = (cs.getPropertyValue('--btn') || '#fff').trim(), stamp = fg + bg;
+    if (stamp === thumbStamp) return; thumbStamp = stamp;
+    const keep = MASK_NOW;
+    q('#mkStyle').querySelectorAll('button').forEach(b => {
+      const cv = b.querySelector('canvas'), x = cv.getContext('2d'); x.clearRect(0, 0, cv.width, cv.height);
+      MASK_NOW = { style: b.dataset.v, ground: bg }; drawMask(x, 16, 9, 96, 32, 3, fg, false);
+    });
+    MASK_NOW = keep;
+  };
+  const paintMask = () => {
+    const names = rawNames(), off = !!st.maskNamesOff, spots = [...(st.spans || []), ...(st.titleSpans || [])].filter(sp => sp && sp.mask).length;
+    const sum = [names.length ? (off ? t('mask.sumOff', { n: names.length }) : t('mask.sumNames', { n: names.length })) : '', spots ? t('mask.sumSpots', { n: spots }) : ''].filter(Boolean);
+    q('#mkSum').textContent = sum.length ? sum.join(t('mask.sumJoin')) : t('mask.none');
+    q('#mkHead').setAttribute('aria-expanded', mkOpen); q('#mkBody').hidden = !mkOpen;
+    if (!mkOpen) return;
+    paintThumbs();
+    q('#mkStyle').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === maskStyleOf(st)));
+    const box = q('#mkNames'); box.textContent = ''; box.hidden = !names.length;
+    for (const n of names){ const b = document.createElement('button'); b.className = 'mkname'; b.dataset.n = n; b.textContent = n; b.title = t('mask.drop'); box.append(b); }
+    q('#mkOffRow').hidden = !names.length; q('#mkOff').setAttribute('aria-pressed', off);
+  };
   q('#pkInk').onclick = e => {
     const b = e.target.closest('button'); if (b) put({ ink: b.dataset.v || null });
   };
@@ -213,21 +316,28 @@ function mountPick({ mask, st, draw, alive, fillFonts }){
   let inkStamp = '';
   function refresh(){
     if (!alive()) return;
-    paintBack();
+    paintBack(); paintMask();
     const n = [...spansOf('body'), ...spansOf('title')].length;
     q('#pkHint').firstChild.textContent = n ? t('pick.hintSome', { n }) : t('pick.hint');
     q('#pkReset').hidden = !n;
+    const fresh = bar.hidden && !!cur;
     bar.hidden = !cur; q('#pkHint').hidden = !!cur;
     if (!cur){ fl.hidden = true; return; }
 
     const { f, a, b } = cur, text = f.el.value;
     if (bar.previousElementSibling !== f.after()) f.after().after(bar);
+    // 小条刚冒出来：键盘开着的时候侧栏只剩两三百像素高，它多半在底下看不见 —— 把头上那一截（那句话、页签、头一排按钮）滚出来
+    if (fresh && reveal) setTimeout(() => { if (cur) reveal(bar, 10, 150); }, 60);
     now = spanCommon(st[f.spans], text.length, a, b);
     const what = text.slice(a, b).replace(/\s+/g, ' ');
     q('#pkWhat').textContent = t('pick.what', { text: what });
     q('#pkWhat').title = what;
     q('#pkRest').textContent = t(f.rest);
     q('#pkClear').disabled = !now.any;
+    q('#pkMask').setAttribute('aria-pressed', !!now.mask && !now.mixed.mask);
+    q('#pkMaskAll').disabled = !pickedWord() || rawNames().includes(pickedWord());
+    q('#pkTab').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x.dataset.v === tab));
+    q('#pkPaneStyle').hidden = tab !== 'style'; q('#pkPaneMask').hidden = tab !== 'mask';
 
     const size = now.mixed.size ? null : (now.size || f.size());
     q('#pkS').value = Math.max(20, Math.min(140, size || f.size()));

@@ -68,7 +68,7 @@ const BLIND_COMPS = [
     ok: B => B.clauses.length >= 2 && B.clauses.length <= 9 && B.N <= 96, run(B){
     // 骰子：落点都在六栏的格线上，字只有三个号，大的那几个字贴着纸边
     const { P, I, maybe, pal, A } = B, rows = B.clauses.flatMap(c => c.n > 6 ? B.split(c.full, Math.ceil(c.n / 6)) : [c.full]), n = rows.length, col = A.w / 6, hit = maybe(.6) && B.keyClause ? Math.max(0, rows.findIndex(r => r.includes(B.keyClause.units[0]))) : I(0, n - 1), l = B.layer('hero', { read: true, gentle: true, body: B.N > 60 }); if (n > 10) return false;
-    const small = Math.max(26, Math.min(44, A.h / n * .36)) * B.u, mid = Math.min(small * 1.9, A.h / n * .6), keyS = Math.min(A.w * P([.72, .9, 1]) / B.emOf(rows[hit]), A.h * .24);
+    const small = Math.max(26, B.floor(), Math.min(44, A.h / n * .36)) * B.u, mid = Math.min(small * 1.9, A.h / n * .6), keyS = Math.min(A.w * P([.72, .9, 1]) / B.emOf(rows[hit]), A.h * .24);
     const ss = rows.map((r, i) => Math.min(i === hit ? keyS : P([small, small, mid]), A.w * .9 / B.emOf(r))), total = ss.reduce((a, b) => a + b, 0) * 1.1, air = A.h - total; if (air < n * 10) return false;
     const ws = rows.map(() => P([.3, .6, 1.4, 2.6])), sum = ws.slice(1).reduce((a, b) => a + b, 0) || 1; let y = A.y, at = I(0, 3), last = -1;
     rows.forEach((r, i) => {
@@ -355,6 +355,29 @@ const BLIND_COMPS = [
     // 拼板：每个字撑满自己那一格，胖的胖瘦的瘦
     const { R, pal, A, maybe, rnd } = B, whole = B.N <= 18 && (B.N <= 9 || !B.hero || maybe(.6)), us = whole ? B.core : B.hero.units; if (us.some(u => u.latin)) return false;
     const zoneH = whole ? A.h : A.h * R(.56, .66), top = whole || maybe(.6), gap = R(10, 18) * B.u, l = B.layer('hero', whole ? { read: true, gentle: true } : {}), hit = maybe(.6) ? Math.floor(rnd() * us.length) : -1, twoTone = maybe(.25), cutAt = Math.ceil(us.length * R(.4, .7)); let bad = false;
+    if (B.v3){
+      // v3：行就是行，列就是列。早先左右、上下混着切，「下了又停」切成过「下又了停」，横着读竖着读都不对。
+      // 现在只一行一行从上往下切，行里从左到右 —— 跟平常读字的方向一样，没有第二种读法。
+      // （试过也给「一列一列从右往左」：两行两列的时候横着读竖着读都通，又乱了。）
+      // 在哪儿换行，尽量落在词缝上（B.split）。胖的还是胖，瘦的还是瘦。
+      const zx = A.x - gap / 2, zy = top ? A.y : A.y + A.h - zoneH, zw = A.w + gap, n = us.length;
+      const lay = (vert, groups) => {
+        const cells = [], main = vert ? zw : zoneH, cross = vert ? zoneH : zw, ws = groups.map(g => Math.sqrt(g.length) * R(.6, 1.7)), sum = ws.reduce((a, b) => a + b, 0); let p = 0;
+        groups.forEach((g, gi) => {
+          const band = main * ws[gi] / sum, ks = g.map(() => R(.78, 1.28)), ksum = ks.reduce((a, b) => a + b, 0); let q = 0;
+          g.forEach((u, i) => { const len = cross * ks[i] / ksum; cells.push(vert ? { u, x: zx + zw - p - band, y: zy + q, w: band, h: len } : { u, x: zx + q, y: zy + p, w: len, h: band }); q += len; });
+          p += band;
+        });
+        return cells.every(c => Math.min(c.w, c.h) >= 70 && c.w / c.h <= 2.2 && c.h / c.w <= 2.1) ? cells : null;
+      };
+      const gr = Math.round(Math.sqrt(n * zoneH / zw)), plans = [];
+      if (whole && B.clauses.length > 1 && maybe(.5)) plans.push([false, B.clauses.flatMap(c => c.n > 5 ? B.split(c.units, Math.ceil(c.n / 4)) : [c.units])]);
+      for (const d of [0, 1, -1]){ const G = gr + d; if (G >= 1 && G <= n) plans.push([false, B.split(us, G)]); }
+      let cells = null;
+      for (const [vert, groups] of plans){ for (let k = 0; k < 14 && !cells; k++) cells = lay(vert, groups); if (cells) break; }
+      if (!cells) return false;
+      for (const c of cells) B.glyph(l, c.u, c.x + c.w / 2, c.y + c.h / 2, 100, { cell: [c.w - gap, c.h - gap], c: us.indexOf(c.u) === hit || twoTone && us.indexOf(c.u) < cutAt ? pal.a : pal.i });
+    } else {
     const cut = (x, y, w, h, list) => {
       if (list.length === 1){ if (Math.min(w, h) < 70 || w / h > 2.2 || h / w > 2.1) bad = true; B.glyph(l, list[0], x + w / 2, y + h / 2, 100, { cell: [w - gap, h - gap], c: us.indexOf(list[0]) === hit || twoTone && us.indexOf(list[0]) < cutAt ? pal.a : pal.i }); return; }
       const k = list.length === 2 ? 1 : Math.max(1, Math.min(list.length - 1, Math.round(list.length * R(.32, .68)))), t = Math.max(.27, Math.min(.73, k / list.length + R(-.13, .13)));
@@ -363,6 +386,7 @@ const BLIND_COMPS = [
     if (whole && B.clauses.length > 1 && maybe(.5)){ const hs = B.clauses.map(c => Math.sqrt(c.n) * R(.8, 1.3)), sum = hs.reduce((a, b) => a + b, 0); let y = A.y; B.clauses.forEach((c, i) => { const h = A.h * hs[i] / sum; cut(A.x - gap / 2, y, A.w + gap, h, c.units); y += h; }); }
     else cut(A.x - gap / 2, top ? A.y : A.y + A.h - zoneH, A.w + gap, zoneH, us);
     if (bad) return false;
+    }
     if (whole) return true;
     const g = 44 * B.u, rest = A.h - zoneH - g;
     return !!B.body(A.x + (maybe(.4) ? A.w / 3 : 0), top ? A.y + zoneH + g : A.y, A.w * .64, rest, { max: 30, va: top ? 'top' : 'bottom' }) || !!B.body(A.x, top ? A.y + zoneH + g : A.y, A.w, rest, { max: 28, min: 20 });

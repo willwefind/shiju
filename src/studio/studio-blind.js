@@ -106,7 +106,7 @@ function mountBlind({ resume, mask, st, draw, repaint, sync, alive, tip, keep, k
     if (!(q('#t').value.trim() || q('#ti').value.trim())){ tip(t('blind.empty')); return; }
     // 连着两次同一种方案就没意思了，多掷几颗挑一颗不一样的
     // 每拆一个都是全新的：上一个盒子里换的纸、挑的字，留在上一个盒子里
-    const amt = cfg('blindAmt'), base = { v: 2, ...(amt ? { amt } : {}) }, mk = () => ({ ...base, seed: blindSeed() });
+    const amt = cfg('blindAmt'), base = { v: 3, ...(amt ? { amt } : {}) }, mk = () => ({ ...base, seed: blindSeed() });
     undress();
     // 先看一眼气氛，跟上一张一样就不必排；方案要排完才知道，最多多排两回。排好的那张直接拿去画
     let bl = mk(), got = null;
@@ -248,7 +248,7 @@ function mountBlind({ resume, mask, st, draw, repaint, sync, alive, tip, keep, k
   const buildPals = src => { const r = q('#bPals'); r.textContent = ''; for (const p of B_PALETTES.filter(p => p.src === src)){ const b = chip(r, p.id, ''); b.title = p.name; for (const k of ['g', 'i', 'a', 'b']){ const i = document.createElement('i'); i.style.background = p[k]; if (k === 'g') i.style.flex = '2'; b.append(i); } } mark('#bPalG', src); if (plan && plan.blind) press('#bPals', v => v === plan.blind.pal.id); };
   tabsOf('#bPalG', ['first', 'cn', 'jp', 'intl'].map(g => [g, t('blind.pal1_' + g)]), null, g => buildPals(g));
   q('#bPals').onclick = e => { const b = e.target.closest('button'); if (b && st.blind) go({ pal: { ...B_PALETTES.find(p => p.id === b.dataset.v) } }); };
-  q('#bTune').onclick = () => { if (st.blind) go({ pal: bTune(bRng(blindSeed()).rnd) }); };
+  q('#bTune').onclick = () => { if (st.blind) go({ pal: bTune(bRng(blindSeed()).rnd, true) }); };
   mask.querySelectorAll('#bFour input').forEach(inp => inp.oninput = () => {
     if (!plan || !plan.blind) return;
     const { g, i, a, b, paper, light } = plan.blind.pal, pal = { id: 'mine', g, i, a, b, paper, light, [inp.dataset.k]: inp.value };

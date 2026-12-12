@@ -39,7 +39,7 @@ const BLIND_QUIET = [
     if (v){ const s = Math.min(A.h * 1.12 / B.colLen(us), A.w * .72); B.col(d, us, A.x + A.w * P([.3, .62]), A.y - s * .05, s, { c: pal.i, a: al }); }
     else { const s = Math.min(A.w * 1.16 / Math.max(...rows.map(r => B.emOf(r))), A.h * .36), y = A.y + (A.h - s * rows.length) * R(.15, .85); rows.forEach((r, i) => B.row(d, r, A.x - s * R(0, .2) + (i % 2) * s * .3, y + s * (i + .5), s, { align: 'left', c: pal.i, a: al })); }
     const cs = B.clauses, n = cs.length, col = A.w / 12, l = B.layer('hero', { read: true, body: true, quiet: true });
-    const z = Math.min(44 * B.u, A.h * .86 / n * .55, A.w * .8 / Math.max(...cs.map(c => B.emOf(c.full, 'body')))); if (z < 23) return false;
+    const z = Math.min(44 * B.u, A.h * .86 / n * .55, A.w * .8 / Math.max(...cs.map(c => B.emOf(c.full, 'body')))); if (z < Math.max(23, B.floor())) return false;
     if (v && cs.every(c => B.colLen(c.full, 'body', .08) * z < A.h * .7)){ const w = Math.min(z * 2.1, A.w * .9 / n); let x = A.x + A.w - (A.w - w * n) * P([.2, .5, .8]); cs.forEach((c, i) => { x -= w; const len = B.colLen(c.full, 'body', .08) * z; B.col(l, c.full, x + w / 2, A.y + (A.h - len) * Math.min(1, (i + R(0, .7)) / Math.max(1, n)), z, { f: 'body', gap: .08, c: pal.i }); }); return true; }
     const pitch = Math.min(A.h * .9 / n, z * R(2, 3.1)); let y = A.y + (A.h - pitch * n) * P([0, .5, 1]), at = I(0, 3);
     cs.forEach((c, i) => { const room = Math.floor((A.w - B.emOf(c.full, 'body') * z) / col); at = Math.max(0, Math.min(room, at + I(-2, 3))); B.row(l, c.full, A.x + at * col, y + pitch / 2, z, { f: 'body', align: 'left', c: pal.i }); y += pitch; });
@@ -50,8 +50,8 @@ const BLIND_QUIET = [
     ok: B => B.clauses.length >= 2 && B.clauses.length <= 12 && B.N <= 120, run(B){
     // 错落：一句一落，有的重有的轻，像说话时的气口
     const { R, P, I, pal, A, maybe } = B, cs = B.clauses, n = cs.length, v = B.cjk && maybe(.5), key = B.keyClause, l = B.layer('hero', { read: true, gentle: true, body: B.N > 46, quiet: true });
-    const base = Math.min(52 * B.u, (v ? A.w : A.h) / n * .46), sz = c => c === key ? base * R(1.9, 3) : base * P([.62, .74, 1, 1]), al = c => c === key ? 1 : P([.9, .66, .5, .38]), side = v ? A.h : A.w, len = (c, s) => (v ? B.colLen(c.full, 'hero', .06) : B.emOf(c.full, 'hero', .03)) * s;
-    const ss = cs.map(c => Math.min(sz(c), side * .94 / len(c, 1))); if (Math.min(...ss) < 21) return false;
+    const base = Math.min(52 * B.u, (v ? A.w : A.h) / n * .46), sz = c => c === key ? base * R(1.9, 3) : base * P([.62, .74, 1, 1]), al = c => c === key ? 1 : Math.max(P([.9, .66, .5, .38]), B.floor() >= 30 ? .62 : B.v3 ? .5 : 0), side = v ? A.h : A.w, len = (c, s) => (v ? B.colLen(c.full, 'hero', .06) : B.emOf(c.full, 'hero', .03)) * s;
+    const ss = cs.map(c => Math.min(Math.max(sz(c), B.floor()), side * .94 / len(c, 1))); if (Math.min(...ss) < Math.max(21, B.floor())) return false;
     const step = side / 12, total = ss.reduce((a, b) => a + b * 1.25, 0), room0 = (v ? A.w : A.h) - total; if (room0 < 0) return false;
     const gaps = cs.map(() => P([.3, .6, 1, 1.9])), gs = gaps.slice(1).reduce((a, b) => a + b, 0) || 1, use = room0 * R(.55, .95); let p = (room0 - use) * P([0, .5]), at = I(0, 4);
     cs.forEach((c, i) => {
@@ -190,7 +190,7 @@ const BLIND_QUIET = [
     ok: B => B.clauses.length >= 2 && B.clauses.length <= 10 && B.N <= 150, run(B){
     // 轴线：一根看不见的轴，句子一左一右地靠着它，从纸顶走到纸底
     const { R, P, pal, A, maybe } = B, cs = B.clauses.flatMap(c => c !== B.keyClause && c.n > 9 ? B.split(c.full, 2).map(full => ({ full, of: c })) : [{ full: c.full, of: c }]), n = cs.length, ax = A.x + A.w * P([.382, .382, .5, .618]), room = i => i % 2 ? ax - A.x : A.x + A.w - ax, flip = maybe(.4) ? 1 : 0, side = i => (i + flip) % 2;
-    const key = cs.findIndex(c => c.of === B.keyClause), gut = 16 * B.u, kRows = B.split(cs[key].full, cs[key].full.length > 4 ? 2 : 1), kS = Math.min(A.w * .96 / Math.max(...kRows.map(r => B.emOf(r))), A.h * .17), s = Math.min(46 * B.u, kS * .5, ...cs.map((c, i) => i === key ? 1e4 : (room(side(i)) - gut) / B.emOf(c.full, 'body'))); if (s < 24 || kS < 64) return false;
+    const key = cs.findIndex(c => c.of === B.keyClause), gut = 16 * B.u, kRows = B.split(cs[key].full, cs[key].full.length > 4 ? 2 : 1), kS = Math.min(A.w * .96 / Math.max(...kRows.map(r => B.emOf(r))), A.h * .17), s = Math.min(46 * B.u, kS * .5, ...cs.map((c, i) => i === key ? 1e4 : (room(side(i)) - gut) / B.emOf(c.full, 'body'))); if (s < Math.max(24, B.floor()) || kS < 64) return false;
     const hs = cs.map((c, i) => i === key ? kS * 1.12 * kRows.length : s * 1.5), sum = hs.reduce((a, b) => a + b, 0), air = A.h - sum; if (air < 0) return false;
     const g = cs.slice(1).map(() => P([.4, 1, 1, 2.6])), gs = g.reduce((a, b) => a + b, 0) || 1, l = B.layer('hero', { read: true, gentle: true, quiet: true }), b = B.layer('hero', { read: true, body: true, quiet: true }); let y = A.y;
     cs.forEach((c, i) => {

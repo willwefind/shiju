@@ -207,7 +207,7 @@ const BLIND_POST = {
     bFull(cv, x => {
       x.fillStyle = '#060606'; x.fillRect(0, 0, W, H); const h = H * k, full = W / H > 1;
       const w = full ? W * k : W, hh = full ? h : h; x.save(); x.beginPath(); x.rect((W - w) / 2, top, w, hh); x.clip(); const s = Math.max(w / W, hh / H); x.drawImage(src, (W - W * s) / 2, top + (hh - H * s) / 2, W * s, H * s); x.restore();
-      const t = E.subtitle || ''; if (!t) return;
+      const t = (E.subtitle || '').split(MASK_CH).join('■'); if (!t) return;      // 字幕里打了码的字：一个黑块
       let s1 = 40 * E.u * DPR; x.font = `${s1}px ${E.fonts.body}`; const tw = x.measureText(t).width; if (tw > W * .86){ s1 *= W * .86 / tw; x.font = `${s1}px ${E.fonts.body}`; }
       x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = E.maybe(.5) ? '#f4e27a' : '#f5f2ea'; x.strokeStyle = 'rgba(0,0,0,.8)'; x.lineWidth = s1 * .09; x.lineJoin = 'round'; const y = top + hh + (H - top - hh) * .46; x.strokeText(t, W / 2, y); x.fillText(t, W / 2, y);
     });

@@ -6,6 +6,8 @@
 //   🔑 钉住是因为人会接着改：早先主角每次重算都重挑，选中几个字加个粗，整张就换了一张脸。
 //   own ＝ 这一个盒子里，纸 / 字 / 墨哪几样用自己的；pal/fx/post/items/move ＝ 人自己定过的。
 //   v ＝ 2：每个决定各有各的随机流（字数、题头日期一变，不会连累后头的决定）；老盒子没有 v，照老样子算。
+//   v ＝ 3（2026-12-12）：读得对、读得清的那一批规矩（拼板字序、主角不挑半截话、正文字号下限、点睛色过泥关……）。
+//         🔒 这些规矩全都只管 v ≥ 3 的盒子：存下来的老盒子长什么样还是什么样。
 //   keep ＝「存为常用」时记下的：第几把试成的（turn）、版心和题头怎么摆（room）、哪一套字（face）。
 //   amt ＝ 浓度（0–1，不写就是 1）：amt.by.fx / amt.by.post 里是一样一样单调的（{ melt: .4 }）；
 //         amt.fx / amt.post 是 0.20 那根总的，只剩老盒子在用，单调过的那一样不听它。
@@ -54,7 +56,7 @@ function planBlind(st, mk){
   }
   const look = bLook(pal, r('look'), bl.look);
   if (!pal.paper && !own.ink && !bl.pal) pal = bTintInk(pal, bRng(bSub(sd.look, 3)).rnd, look.tint);
-  const rr = r('hero'), words = bWords(text), word0 = words.length ? (q => bDense(q.t) ? { ...q, t: q.t } : words.find(w => bDense(w.t)) || q)(bWeighted(rr, words)) : null;
+  const rr = r('hero'), words = bWords(text, bl.v >= 3), word0 = words.length ? (q => bDense(q.t) ? { ...q, t: q.t } : words.find(w => bDense(w.t)) || q)(bWeighted(rr, words)) : null;
   const hero = blindPinned(bl.hero, text, title) || bHero({ ...st, text }, bClauses(text), rr);
   const word = bl.word && text.includes(bl.word) ? { t: bl.word } : word0;
   const fonts = bFonts(st, r('font'), text, (hero ? hero.t : '') + (word ? word.t : '') + text, own.font);
@@ -81,10 +83,12 @@ function planBlind(st, mk){
 }
 
 function blindCompose(st, S, pal, fonts, mk, text, hero, word, bl, whole, sd, look, face0){
-  const v2 = bl.v >= 2, info = blindContent(text, hero), draw = bRng(sd.comp).rnd, soft = bIsQuiet(pal);
+  const v2 = bl.v >= 2, v3 = bl.v >= 3, info = blindContent(text, hero), draw = bRng(sd.comp).rnd, soft = bIsQuiet(pal);
   // 空气安静，方案也安静：底和说话的嗓门要是一回事
   const NL = info.N, long = NL >= 130, fit = c => (bFaces(c, look) ? 1 : .12) * (c.long ? (NL >= 150 ? 9 : NL >= 100 ? 2.4 : .7) : NL >= 150 ? (c.dup ? .12 : .45) : NL >= 100 && c.dup ? .6 : 1);
-  const pool = BLIND_COMPS.map((c, i) => ({ c, i, w: fit(c) * c.w * (c.q ? (soft ? 1.3 : .8) * (look.q || 1) : c.warm ? look.warm || 1 : B_LOUD[c.id] ? (soft ? .5 : 1) * (look.loud || .8) : 1) }));
+  // v3：把字压扁拉长撑满一整块的那几种，掷的时候少出一半（点名要它照样有）—— 一拉一压，老宋的骨架就没了，像促销
+  const squash = c => v3 && B_SQUASH[c.id] ? .5 : 1;
+  const pool = BLIND_COMPS.map((c, i) => ({ c, i, w: squash(c) * fit(c) * c.w * (c.q ? (soft ? 1.3 : .8) * (look.q || 1) : c.warm ? look.warm || 1 : B_LOUD[c.id] ? (soft ? .5 : 1) * (look.loud || .8) : 1) }));
   let want = bl.comp ? pool.find(q => q.c.id === bl.comp) : null;                    // 钉住的先试，排不进去再掷
   while (pool.length){
     const it = want || bWeighted(draw, pool), tries = want ? 10 : 3; want = null; pool.splice(pool.indexOf(it), 1);
@@ -98,7 +102,7 @@ function blindCompose(st, S, pal, fonts, mk, text, hero, word, bl, whole, sd, lo
       let face = fonts;
       if (!fonts.own){ const cls = bFaces(c, look) || c.face || ['heavySans']; face = kp && face0 ? face0 : fonts.pair(cls[Math.floor(bRng(bSub(sd.font, 60 + it.i)).rnd() * cls.length)]); }
       const B = blindStage(st, S, rnd, pal, face, mk, c.long ? .08 : c.warm ? .074 : .056);
-      Object.assign(B, info, { word, B0: null, look, kin: bKin(pal), inkAccent: bInkAccent(pal), softHero: !/^heavy/.test(face.cls || '') && !/Black|Heavy|900|DuanHei/.test(face.hero + face.heroW), paras: bParas(text, info.cjk), warm: !!c.warm, minBody: bl.post ? 0 : look.min || 0 });
+      Object.assign(B, info, { word, B0: null, look, kin: bKin(pal), inkAccent: bInkAccent(pal), softHero: !/^heavy/.test(face.cls || '') && !/Black|Heavy|900|DuanHei/.test(face.hero + face.heroW), paras: bParas(text, info.cjk), warm: !!c.warm, minBody: bl.post ? 0 : look.min || 0, v3 });
       B.titleUsed = !!(hero && hero.title);
       if (v2) B.verseRnd = own(5);
       B.solo = B.N <= 12 && (!whole || B.N <= 8 || own(1)() < .6);
@@ -145,12 +149,15 @@ function blindCompose(st, S, pal, fonts, mk, text, hero, word, bl, whole, sd, lo
         const id = rp.P(look.pane), it = blindNewItem(id, bSub(sd.post, 9), pal, S.w, S.h), h = B.heroRect || { x: B.A.x, y: B.A.y, w: B.A.w, h: B.A.h };
         // 玻璃盖在主角的某一两个字上；正文最多被它挡掉一小半
         const gs = main ? main.ops.filter(o => o.k === 'g') : [], at = () => { const o = gs.length ? rp.P(gs) : { x: h.x + h.w * rp.R(.2, .8), y: h.y + h.h * rp.R(.2, .8), s: 120 }, z = o.cell ? Math.min(...o.cell) : o.s; return { x: o.x + z * rp.R(-.4, .4), y: o.y + z * rp.R(-.4, .4), z }; };
+        // v3：玻璃可以盖字（遮盖也是效果），但读的那一份 —— 不管它是正文还是主角自己 —— 至少留下七成看得清。
+        //     早先只算正文：就一句话的时候主角就是全文，一片马赛克正好把它整句盖没了。
+        const cover = v3 ? B.layers.filter(l => !l.twin && !l.tex && (l.read || l.role === 'body' || l.body || (B.solo && l.role === 'hero'))).flatMap(l => l.ops.filter(op => op.at !== undefined).map(op => blindOpRect(B, op))).filter(Boolean) : boxes.filter(b => main && !main.body);
         let best = null;
         for (let q = 0; q < 12; q++){
-          const a = at(), r = Math.max(S.w * .11, Math.min(S.w * .3, a.z * rp.R(.8, 1.5))), k = id === 'blurp' ? 1 : rp.P([.6, .9, 1.3, 1.8]), hide = boxes.filter(b => main && !main.body).reduce((s, b) => s + Math.max(0, Math.min(a.x + r, b.x + b.w) - Math.max(a.x - r, b.x)) * Math.max(0, Math.min(a.y + r * k, b.y + b.h) - Math.max(a.y - r * k, b.y)), 0) / Math.max(1, boxes.reduce((s, b) => s + b.w * b.h, 0));
+          const a = at(), r = Math.max(S.w * .11, Math.min(S.w * .3, a.z * rp.R(.8, 1.5))), k = id === 'blurp' ? 1 : rp.P([.6, .9, 1.3, 1.8]), hide = cover.reduce((s, b) => s + Math.max(0, Math.min(a.x + r, b.x + b.w) - Math.max(a.x - r, b.x)) * Math.max(0, Math.min(a.y + r * k, b.y + b.h) - Math.max(a.y - r * k, b.y)), 0) / Math.max(1, (v3 ? cover : boxes).reduce((s, b) => s + b.w * b.h, 0));
           if (!best || hide < best.hide) best = { a, r, k, hide }; if (hide < .12) break;
         }
-        if (best.hide < .4){ Object.assign(it, { x: Math.round(best.a.x), y: Math.round(best.a.y), r: Math.round(best.r), rot: 0, front: true }); if (id !== 'blurp') it.q = best.k; B.items = [it]; }
+        if (best.hide < (v3 ? .3 : .4)){ Object.assign(it, { x: Math.round(best.a.x), y: Math.round(best.a.y), r: Math.round(best.r), rot: 0, front: true }); if (id !== 'blurp') it.q = best.k; B.items = [it]; }
       }
       const rq = v2 ? bRng(sd.post) : rp; let ps = bl.post || rq.P(look.post); const still = long || c.long;
       // 长文滤掉那些糊字的修图之后，别落得光秃秃的：补一层轻的空气
@@ -165,6 +172,7 @@ const bP = (rnd, arr) => arr[Math.floor(rnd() * arr.length)];
 
 // 满得已经放不下一层淡字的那些
 const B_FULL = Object.fromEntries(['block', 'vblock', 'pack', 'field', 'micro', 'mosaic', 'contour', 'shift', 'image', 'youme', 'void', 'drift', 'ear', 'underlay', 'canon', 'ramp', 'rain', 'giant', 'overprint', 'panel', 'half', 'slit', 'depth', 'frame'].map(k => [k, 1]));
+const B_SQUASH = { block: 1, vblock: 1, pack: 1, skyline: 1, ramp: 1 };
 const B_LOUD = Object.fromEntries(['block', 'vblock', 'pack', 'skyline', 'ramp', 'contour', 'overprint', 'cut', 'shutter', 'slit', 'micro', 'giant', 'grainy', 'shift', 'half', 'mosaic', 'tilt'].map(k => [k, 1]));
 // 垫底的淡字：是从正文里来的回声（没有 at，不算正文）
 function blindUnder(B, rng, c, v2){
@@ -373,6 +381,8 @@ function blindDrawOp(x, op, B, cache){
     // 竖排的标点：句读坐右上角，引号括号转九十度（跟普通竖排一个规矩）
     if (op.vp && V_CORNER.includes(op.t)) x.translate(op.s * .5, -op.s * .5); else if (op.vp && V_ROTATE.includes(op.t)) x.rotate(Math.PI / 2);
     if (op.cell){ const w = latin ? x.measureText(op.t).width : ref.w; x.scale(op.cell[0] / Math.max(1, w), op.cell[1] / Math.max(1, ref.h)); }
+    // 打了码的字：照样式画一块，不画字（撑满格子的那种，按字面的宽高画，跟着格子一起被拉开）
+    if (op.t === MASK_CH){ const mw = op.cell ? ref.w : op.s, mh = op.cell ? ref.h : op.s; drawMask(x, -mw / 2, -mh / 2, mw, mh, 1, op.c, false); x.restore(); x.globalAlpha = keep; return; }
     const dy = latin && !op.cell ? 0 : ref.dy;
     if (op.flip) x.scale(1, -1);
     if (op.hole && B.bare) x.globalCompositeOperation = 'destination-out';
@@ -408,6 +418,8 @@ const B_POST_WHOLE = ['negate', 'subtitle'];
 const blindAmtOf = (amt, kind, id) => { const v = (((amt || {}).by || {})[kind] || {})[id]; return v !== undefined ? v : amt && amt[kind] !== undefined ? amt[kind] : 1; };      // 反色掺一半就是一张灰，字幕要么有要么没有：这两样不分浓淡
 // 读的字里最小的有多大（按 1080 宽算）：磨砂看它收着点
 const blindSmall = B => Math.min(999, ...B.layers.filter(l => l.role === 'body' || l.body).flatMap(l => l.ops.filter(o => o.k !== 'r' && o.s).map(o => o.cell ? Math.min(...o.cell) : o.s))) / B.u;
+// 读的字（带着原文下标的）里最小的：不管它算正文还是算主角
+const blindTiny = B => Math.min(999, ...B.layers.filter(l => l.role !== 'deco' && l.role !== 'meta' && !l.twin).flatMap(l => l.ops.filter(o => o.at !== undefined && o.s).map(o => o.cell ? Math.min(...o.cell) : o.s))) / B.u;
 // 只问这颗种子的气氛，不排版（重掷的时候先看一眼，一样就不必排）
 function blindAir(st, bl){
   const own = bl.own || {}, sd = blindSeeds(bl), r = k => bRng(sd[k]).rnd;
@@ -416,7 +428,8 @@ function blindAir(st, bl){
 
 function renderBlind(canvas, st, plan, idx){
   const { blind, W, H } = plan;
-  if (idx > 0) return renderPage(canvas, blind.innerSt, blind.inner, idx - 1);
+  MASK_NOW = { style: maskStyleOf(st), ground: blind.pal.g };
+  if (idx > 0) return renderPage(canvas, { ...blind.innerSt, maskStyle: st.maskStyle }, blind.inner, idx - 1);
   const { B, pal, sd } = blind, ctx = canvas.getContext('2d'), cache = new Map(), amt = (st.blind || {}).amt || {};
   if (canvas.width !== W * DPR || canvas.height !== H * DPR){ canvas.width = W * DPR; canvas.height = H * DPR; }      // 尺寸没变就别重新要一块
   else if (ctx.reset) ctx.reset();      // 连上一张留下的笔（平滑、线帽、字距）一起清，不然同一张重画两遍会差一点点
@@ -424,7 +437,7 @@ function renderBlind(canvas, st, plan, idx){
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   if (!st.noGround) blindGround(ctx, W, H, pal, st, 0, blind.look, sd);
   B.bare = !!st.noGround;
-  const env = salt => ({ ...bRng(bSub(sd.fx, salt)), u: B.u, W, H, pal, dark: B.dark, heroRect: B.heroRect, bodyRect: (B.layers.find(l => l.role === 'body' && !l.twin) || {}).rect, hit: B.hit });
+  const env = salt => ({ ...bRng(bSub(sd.fx, salt)), u: B.u, W, H, pal, dark: B.dark, v3: !!B.v3, heroRect: B.heroRect, bodyRect: (B.layers.find(l => l.role === 'body' && !l.twin) || {}).rect, hit: B.hit });
   for (const it of B.items) blindDrawItem(ctx, it, B, 'back');
 
   const rank = { back: 0, deco: 1, hero: 2, body: 3, meta: 4 };
@@ -469,7 +482,7 @@ function renderBlind(canvas, st, plan, idx){
   B.post.filter(p => !B.bare || ['gauss', 'defocus', 'swirl', 'matte', 'reeded'].includes(p)).forEach(p => {
     const k = B_POST_WHOLE.includes(p) ? 1 : blindAmtOf(amt, 'post', p); if (k <= 0) return;
     const was = k < 1 && p !== 'matte' ? bCopy(canvas) : null;
-    BLIND_POST[p](canvas, { ...env(700 + B_POST_ORDER.indexOf(p)), full: B.layers.some(l => l.role === 'hero' && l.read), fonts: B.fonts, subtitle: B.hero ? B.hero.t : '', k, small: blindSmall(B) });
+    BLIND_POST[p](canvas, { ...env(700 + B_POST_ORDER.indexOf(p)), full: B.layers.some(l => l.role === 'hero' && l.read), fonts: B.fonts, subtitle: B.hero ? B.hero.t : '', k, small: blindSmall(B), tiny: blindTiny(B) });
     if (was){ const q = bLerp(canvas, was, k), y = canvas.getContext('2d'); y.setTransform(1, 0, 0, 1, 0, 0); y.globalAlpha = 1; y.globalCompositeOperation = 'copy'; y.drawImage(q, 0, 0); y.globalCompositeOperation = 'source-over'; bFree(q); bFree(was); }
   });
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.textAlign = 'start'; ctx.textBaseline = 'top';

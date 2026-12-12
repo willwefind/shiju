@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         拾句 · 网页摘录成图
 // @namespace    https://github.com/willwefind/shiju
-// @version      0.22.1
+// @version      0.23.0
 // @description  在任意网页上选中一段文字，把它排成纸上的摘录，存到本地。可换纸换字、横竖版、多页拆分。
 // @author       willwefind & Ciel
 // @license      AGPL-3.0
@@ -24,7 +24,7 @@
 /* eslint-disable no-undef */
 (function () {
 'use strict';
-const SHIJU_VERSION = '0.22.1';
+const SHIJU_VERSION = '0.23.0';
 
 // ════════════════════════════════════════════════════════════════════
 //  同一页只许有一份
@@ -46,6 +46,11 @@ document.documentElement.dataset[MARK] = SHIJU_VERSION;
 // ════════════════════════════════════════════════════════════════════
 const DEF = {
   paper: 'rice', font: 'auto', fontSize: 46, ink: 'black',
+  maskStyle: 'bar',     // 打码的样式（mask.js 的 MASK_STYLES）。面板的习惯，不进版式
+  maskNames: [],        // 名字打码：这几个词，正文、标题、出处里出现几次盖几次。记在本机，下回打开还在
+  maskOpen: false,      // 面板上「打码」那一小块是展开还是收着
+  pickTab: 'style',     // 选字小条停在哪一页：style 改样式 / mask 打码
+  autoFs: true,         // 排信纸：字少的时候字号自动放大（面板上字号旁边那颗「自动」）。只是面板的习惯，不进版式
   orient: 'portrait', pages: 'auto',
   weight: 0,            // 字重：0 常规 / 1 中 / 2 粗
   latinFont: 'none',    // 西文字体：拼在中文字体前面，只接管拉丁字母和数字
@@ -785,13 +790,15 @@ function quoteDepthAtPage(pages, idx){
 //    于是「一句话说到第二行就变回墨色」—— 颜色在折行处断掉，看着像坏了。
 //    现在由调用方把上一行结束时的深度传进来。
 function drawRich(ctx, x, y, line, inkColor, quoteColor, stroke, depth0 = 0, rich = null){
-  let depth = depth0, run = '', runCol = null, runSty = null;
+  let depth = depth0, run = '', runCol = null, runSty = null, runMk = false;
   const drop = rich ? richBaseline(ctx, rich) : null;   // 大小字混排：全行坐在同一条基线上
   if (drop != null){ ctx.textBaseline = 'alphabetic'; y += drop; }
   const flush = () => {
     if (!run) return;
     const sw = runSty ? runSty.stroke : stroke;
     if (runSty) ctx.font = styleFont(runSty);
+    // 打了码的一截（mask.js）：量它本来的宽，照样式画一条，不画字
+    if (runMk){ const w = ctx.measureText(run).width, sz = runSty ? runSty.size : maskFontPx(ctx); drawMask(ctx, x, drop != null ? y - sz * .88 : y, w, sz, run.length, runCol, false, runSty ? runSty.alpha : undefined); x += w; run = ''; return; }
     const keep = ctx.globalAlpha; if (runSty && runSty.alpha !== undefined) ctx.globalAlpha = keep * runSty.alpha;
     ctx.fillStyle = runCol;
     if (sw > 0){
@@ -808,7 +815,8 @@ function drawRich(ctx, x, y, line, inkColor, quoteColor, stroke, depth0 = 0, ric
     if (Q_OPEN.includes(ch)) depth++;
     // 自己挑过颜色的字，压过引号变色
     const col = (sty && sty.ink) || (depth > 0 ? quoteColor : inkColor);
-    if (col !== runCol || sty !== runSty){ flush(); runCol = col; runSty = sty; }
+    const mk = ch === MASK_CH;
+    if (col !== runCol || sty !== runSty || mk !== runMk){ flush(); runCol = col; runSty = sty; runMk = mk; }
     run += ch;
     if (Q_CLOSE.includes(ch)) depth = Math.max(0, depth - 1);
   }
@@ -832,7 +840,14 @@ function richBaseline(ctx, rich){
   return Math.max(...pick.map(r => baseDrop(ctx, styleFont(r))));
 }
 const strokeFor = (weight, size) => [0, size * 0.020, size * 0.042][weight || 0] || 0;
-const tracked      = (ctx, x, y, str, tr) => { for (const c of str){ ctx.fillText(c, x, y); x += ctx.measureText(c).width + tr; } };
+const tracked      = (ctx, x, y, str, tr) => {
+  const cs = [...str];
+  for (let i = 0; i < cs.length; i++){
+    // 出处里打了码的名字：连着的几个并成一条
+    if (cs[i] === MASK_CH){ let j = i, w = 0; while (j < cs.length && cs[j] === MASK_CH){ w += ctx.measureText(cs[j]).width + tr; j++; } drawMask(ctx, x, y, w - tr, maskFontPx(ctx), j - i, ctx.fillStyle, false); x += w; i = j - 1; continue; }
+    ctx.fillText(cs[i], x, y); x += ctx.measureText(cs[i]).width + tr;
+  }
+};
 const trackedWidth = (ctx, str, tr) => { let w = 0; for (const c of str) w += ctx.measureText(c).width; return w + tr*(str.length-1); };
 
 // ── 竖排 ────────────────────────────────────────────────────────────
@@ -903,7 +918,9 @@ function wrapVertical(str, size, colH, ctx, mk, rich){
 function drawColumn(ctx, x, y, col, size, inkColor, quoteColor, stroke, depth0 = 0, rich = null){
   let depth = depth0, cy = y;
   const M = maxSize(rich, size);
-  for (const cell of vCells(col, rich)){
+  const cells = vCells(col, rich);
+  for (let ci = 0; ci < cells.length; ci++){
+    const cell = cells[ci];
     const ch = cell.t, sty = rich ? rich[cell.at] : null;
     const sz = sty ? sty.size : size, sw = sty ? sty.stroke : stroke;
     const gx = x + (M - sz) / 2, keep = ctx.globalAlpha;
@@ -912,6 +929,11 @@ function drawColumn(ctx, x, y, col, size, inkColor, quoteColor, stroke, depth0 =
     if (Q_OPEN.includes(ch)) depth++;
     const c = (sty && sty.ink) || (depth > 0 ? quoteColor : inkColor);
     ctx.fillStyle = c;
+    // 打了码的字（mask.js）：往下连着的几个并成一条，照样式画，不画字
+    if (ch === MASK_CH){
+      let k = 1; while (ci + k < cells.length && cells[ci + k].t === MASK_CH && (rich ? rich[cells[ci + k].at] : null) === sty) k++;
+      drawMask(ctx, gx, cy, sz, sz * k, k, c, true); ctx.globalAlpha = keep; cy += sz * k; ci += k - 1; continue;
+    }
     if (sw > 0){ ctx.strokeStyle = c; ctx.lineWidth = sw; ctx.lineJoin = 'round'; ctx.miterLimit = 2; }
 
     const cw = ctx.measureText(ch).width;
@@ -957,7 +979,7 @@ function cnNum(n){
 //
 // 编辑期一律摊成「逐字一格」再收回来。几千字的文章摊开也就几千格，
 // 换来的是：重叠、拆分、合并、插字、删字全都只有一种写法。
-const SPAN_KEYS = ['size', 'font', 'ink', 'weight', 'alpha'];
+const SPAN_KEYS = ['size', 'font', 'ink', 'weight', 'alpha', 'mask'];      // mask ＝ 打码（见 mask.js）：排版之前就被换成占位符，到不了下面的 richOf
 
 function spanStyle(o){
   const r = {};
@@ -966,6 +988,7 @@ function spanStyle(o){
   if (typeof o.ink  === 'string' && o.ink  && o.ink  !== 'same') r.ink  = o.ink;
   if (o.weight === 0 || o.weight === 1 || o.weight === 2) r.weight = o.weight;
   if (typeof o.alpha === 'number' && o.alpha >= 0 && o.alpha < 1) r.alpha = Math.max(.05, Math.round(o.alpha * 100) / 100);      // 1 ＝ 不淡，等于没改
+  if (o.mask) r.mask = 1;
   return Object.keys(r).length ? r : null;
 }
 const sameMark = (a, b) => a === b || (!!a && !!b && SPAN_KEYS.every(k => a[k] === b[k]));
@@ -1064,6 +1087,133 @@ const sliceRich = (rich, a, b) => {
 const maxSize = (rich, size) => rich && rich.length ? rich.reduce((m, x) => Math.max(m, x.size), 0) : size;
 const styleFont = s => `${s.size}px ${s.stack}`;
 
+// ════════════════════════════════════════════════════════════════════
+//  4c. 打码：有些字不给人看
+// ════════════════════════════════════════════════════════════════════
+// 两种来路：
+//   选中打码 —— 局部样式里多一项 mask（跟字号、颜色一样，存的是原文下标）；
+//   名字打码 —— st.maskNames = ['某个名字', …]，正文、标题、出处里出现几次盖几次。
+//
+// 🔒 打了码的字，**根本不画**。不是先画出来再拿东西盖住：
+//    排版之前（maskView）就把它们一个换一个地换成占位符「〓」，后头排版、画图、盲盒里的回声和淡字，
+//    拿到手的都是换过的字 —— 原字到不了任何一块画布上。
+//    所以雾、马赛克这些样式也不是从原字糊出来的（糊出来的字认真去解是解得回来的），是凭空画的。
+//    图上唯一透出去的，是这里盖了几个字。
+// 占位符用「〓」（下駄记号）：铅字时代，缺字的地方就拿一块倒过来的铅字垫着，印出来是这两道杠 ——
+//    它本来就是「此处有字，不给你看」。它是全角的，每款中文字都按一个字宽排，换上去版面不动；
+//    哪个地方漏了没照样式画，露出来的也是它，不是原字。
+const MASK_CH = '〓';
+const MASK_STYLES = ['bar', 'scribble', 'tape', 'fog', 'mosaic', 'box', 'cross'];
+// 这一张正在用哪种样式、底是什么颜色（纸条、马赛克要拿底色来调）。renderPage / renderBlind 开画之前设好。
+let MASK_NOW = { style: 'bar', ground: '#f4f0e6' };
+
+// maskNamesOff ＝「这一张先不盖名字」：记住的名字还在，只是这一回不盖（面板上那颗按钮；不进存储）
+const maskNamesOf = st => (st.maskNamesOff || !Array.isArray(st.maskNames) ? [] : st.maskNames).map(n => (typeof n === 'string' ? n.trim() : '')).filter(Boolean);
+// 这一串字里，哪几个要盖。spans 里带 mask 的那几截 + 名字出现的每一处（英文不分大小写）
+function maskBits(str, spans, names){
+  const m = new Array(str.length).fill(false);
+  for (const sp of Array.isArray(spans) ? spans : []) if (sp && sp.mask) for (let i = Math.max(0, sp.s | 0); i < Math.min(str.length, sp.e | 0); i++) m[i] = true;
+  const low = str.toLowerCase(), fold = low.length === str.length;
+  for (const n of names || []){
+    const hay = fold ? low : str, pin = fold ? n.toLowerCase() : n; if (!pin || pin.length !== n.length && fold) continue;
+    for (let at = hay.indexOf(pin); at >= 0; at = hay.indexOf(pin, at + pin.length)) for (let i = at; i < at + pin.length; i++) m[i] = true;
+  }
+  return m;
+}
+// 一个换一个：长度不变，下标不动（局部样式、盲盒的 at 都靠下标）。只有换行留着 —— 分段靠它。
+// 空格也盖：电话号码「138 0000 1234」要是只盖数字，三段一露，一眼就知道是个手机号。
+const maskApply = (str, bits) => { let out = ''; for (let i = 0; i < str.length; i++) out += bits[i] && str[i] !== '\n' && str[i] !== '\r' ? MASK_CH : str[i]; return out; };
+const maskStrip = spans => (Array.isArray(spans) ? spans : []).map(sp => { if (!sp || !sp.mask) return sp; const { mask, ...rest } = sp; return Object.keys(rest).length > 2 ? rest : null; }).filter(Boolean);
+
+// 排版和画图看到的那一份。没有要盖的就原样还回去（同一个对象，一个像素不动）。
+function maskView(st){
+  if (!st || st.masked) return st;
+  const names = maskNamesOf(st), has = sp => Array.isArray(sp) && sp.some(q => q && q.mask);
+  if (!names.length && !has(st.spans) && !has(st.titleSpans)) return st;
+  const text = st.text || '', title = st.title || '', source = st.source || '';
+  const bt = maskBits(text, st.spans, names), bi = maskBits(title, st.titleSpans, names), bs = maskBits(source, null, names);
+  if (!bt.some(Boolean) && !bi.some(Boolean) && !bs.some(Boolean)) return st;
+  // 盲盒里钉住的主角、巨字是按「字」记的：一起换，不然一打码主角就找不着，整张换一张脸
+  const pin = (t, src, bits) => { const at = t ? src.indexOf(t) : -1; return at < 0 ? t : maskApply(t, bits.slice(at, at + t.length)); };
+  let blind = st.blind;
+  if (blind && (blind.hero || blind.word)){
+    blind = { ...blind };
+    if (blind.hero && blind.hero.t) blind.hero = { ...blind.hero, t: blind.hero.title ? pin(blind.hero.t, title, bi) : pin(blind.hero.t, text, bt) };
+    if (blind.word) blind.word = pin(blind.word, text, bt);
+  }
+  return { ...st, text: maskApply(text, bt), title: maskApply(title, bi), source: maskApply(source, bs),
+           spans: maskStrip(st.spans), titleSpans: maskStrip(st.titleSpans), blind, masked: true };
+}
+const maskStyleOf = st => (MASK_STYLES.includes(st && st.maskStyle) ? st.maskStyle : 'bar');
+
+// ── 画 ──────────────────────────────────────────────────────────────
+// (x, y, w, h) 是这几个字本来占的那一条：横排时 h ＝ 字号、w ＝ 这一截的宽；竖排（vertical）时 w ＝ 字号、h ＝ 这一截的长。
+// n ＝ 盖了几个字（□□、×× 一个字一个记号）。color ＝ 这几个字本来的墨色。
+// 毛边、抖动都从位置算种子：同一张图重画多少遍都是同一个样子。
+const maskMix = (a, b, t) => { const p = c => /^#[0-9a-f]{6}$/i.test(c) ? hex2rgb(c) : (String(c).match(/\d+(\.\d+)?/g) || [128, 128, 128]).slice(0, 3).map(Number), A = p(a), B = p(b); return `rgb(${A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(',')})`; };
+const maskFontPx = ctx => { const m = /(\d+(?:\.\d+)?)px/.exec(ctx.font || ''); return m ? +m[1] : 16; };
+function drawMask(ctx, x, y, w, h, n, color, vertical, alpha){
+  const L = vertical ? h : w, S = vertical ? w : h; if (!(L > 0 && S > 0)) return;
+  const rnd = mulberry32((Math.round(x * 7) ^ Math.round(y * 131) ^ Math.round(L * 17) ^ 0x51ed) | 0), R = (a, b) => a + (b - a) * rnd();
+  const style = MASK_NOW.style, ground = MASK_NOW.ground;
+  n = Math.max(1, Math.round(n || L / S));
+  ctx.save();
+  if (alpha !== undefined) ctx.globalAlpha *= alpha;
+  if (vertical){ ctx.translate(x + w, y); ctx.rotate(Math.PI / 2); } else ctx.translate(x, y);
+  ctx.fillStyle = color; ctx.strokeStyle = color; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  const y0 = S * .1, y1 = S * .97;      // 汉字的字面大致落在字框的这一段
+  if (style === 'scribble'){
+    // 涂抹：记号笔来回划几道，起落不齐，中间露一点纸
+    const rows = 5, lw = S * .155; ctx.lineWidth = lw; ctx.globalAlpha *= .93; ctx.beginPath();
+    for (let i = 0; i < rows; i++){
+      const yy = y0 + lw * .5 + (y1 - y0 - lw) * i / (rows - 1) + R(-.02, .02) * S, a = -R(.02, .16) * S, b = L + R(.02, .16) * S, tilt = R(-.03, .03) * S;
+      if (!i) ctx.moveTo(a, yy - tilt); else ctx.lineTo(i % 2 ? b : a, yy + (i % 2 ? tilt : -tilt));
+      ctx.lineTo(i % 2 ? a : b, yy + (i % 2 ? -tilt : tilt));
+    }
+    ctx.stroke();
+  } else if (style === 'tape'){
+    // 纸条：贴上去的一小条纸，两头是撕出来的锯齿，贴得稍微有点歪
+    const a = -S * R(.1, .2), b = L + S * R(.1, .2), t0 = -S * .02, t1 = S * 1.06, teeth = 7, th = (t1 - t0) / teeth, d = S * .05;
+    ctx.translate(L / 2, S / 2); ctx.rotate(R(-.014, .014)); ctx.translate(-L / 2, -S / 2);
+    const shape = () => { ctx.beginPath(); ctx.moveTo(a, t0); ctx.lineTo(b, t0); for (let i = 0; i < teeth; i++){ ctx.lineTo(b - d, t0 + th * (i + .5)); ctx.lineTo(b, t0 + th * (i + 1)); } ctx.lineTo(a, t1); for (let i = teeth - 1; i >= 0; i--){ ctx.lineTo(a + d, t0 + th * (i + .5)); ctx.lineTo(a, t0 + th * i); } ctx.closePath(); };
+    ctx.save(); ctx.translate(0, S * .035); ctx.fillStyle = 'rgba(0,0,0,.13)'; shape(); ctx.fill(); ctx.restore();
+    ctx.fillStyle = maskMix(ground, color, .17); shape(); ctx.fill();
+    ctx.fillStyle = maskMix(ground, color, .24); for (let i = 0; i < 3; i++) ctx.fillRect(a + d, t0 + (t1 - t0) * R(.12, .88), b - a - d * 2, Math.max(.6, S * .012));
+  } else if (style === 'fog'){
+    // 雾：这里起了一团雾。不是把字糊掉 —— 底下没有字
+    const k = Math.max(3, Math.round(L / S * 2.4));
+    for (let i = 0; i < k; i++){
+      const cx = L * (i + .5) / k + R(-.12, .12) * S, cy = S * R(.42, .64), r = S * R(.5, .78), g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+      g.addColorStop(0, maskMix(ground, color, .86)); g.addColorStop(.45, maskMix(ground, color, .7)); g.addColorStop(1, maskMix(ground, color, .7).replace('rgb(', 'rgba(').replace(')', ',0)'));
+      ctx.globalAlpha *= 1; ctx.fillStyle = g; ctx.save(); ctx.globalAlpha *= .62; ctx.fillRect(cx - r, cy - r, r * 2, r * 2); ctx.restore();
+    }
+  } else if (style === 'mosaic'){
+    // 马赛克：一格一格的深浅是掷出来的，不是从字上取的
+    const rows = 4, c = (y1 - y0 + S * .06) / rows, cols = Math.max(1, Math.round(L / c)), cw = L / cols, top = y0 - S * .03;
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++){
+      const t = Math.min(.92, Math.max(.1, (j === 0 || j === rows - 1 ? .3 : .5) + R(-.3, .36)));
+      ctx.fillStyle = maskMix(ground, color, t); ctx.fillRect(i * cw - .3, top + j * c - .3, cw + .6, c + .6);
+    }
+  } else if (style === 'box' || style === 'cross'){
+    // 阙文：古书里缺了的字，校书的人画一个方框「□」；不便说的名字，写「××」。一个字一个
+    const cw = L / n, a = Math.min(cw, S) * (style === 'box' ? .72 : .5), lw = Math.max(1, S * (style === 'box' ? .05 : .075)); ctx.lineWidth = lw;
+    for (let i = 0; i < n; i++){
+      const cx = cw * (i + .5), cy = S * .535;
+      if (style === 'box') ctx.strokeRect(cx - a / 2, cy - a / 2, a, a);
+      else { ctx.beginPath(); ctx.moveTo(cx - a / 2, cy - a / 2); ctx.lineTo(cx + a / 2, cy + a / 2); ctx.moveTo(cx + a / 2, cy - a / 2); ctx.lineTo(cx - a / 2, cy + a / 2); ctx.stroke(); }
+    }
+  } else {
+    // 墨条：一笔浓墨盖过去。上下不是直的，两头是笔锋带出来的毛边
+    const a = -S * R(0, .035), b = L + S * R(0, .035), steps = Math.max(4, Math.round(L / S * 3)), j = S * .014;
+    ctx.beginPath(); ctx.moveTo(a, y0 + R(-j, j));
+    for (let i = 1; i <= steps; i++) ctx.lineTo(a + (b - a) * i / steps, y0 + R(-j, j));
+    for (let i = 1; i <= 4; i++) ctx.lineTo(b + R(-.035, .03) * S, y0 + (y1 - y0) * i / 4);
+    for (let i = steps - 1; i >= 0; i--) ctx.lineTo(a + (b - a) * i / steps, y1 + R(-j, j));
+    for (let i = 3; i >= 1; i--) ctx.lineTo(a + R(-.03, .035) * S, y0 + (y1 - y0) * i / 4);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+}
 // ════════════════════════════════════════════════════════════════════
 //  5. 分页
 //     把正文压成一串「块」（行 / 段间空档），再按页容量流进若干张纸。
@@ -1246,6 +1396,7 @@ function chrome(st, COL, availH, mk){
 }
 
 function planPages(st, mk){
+  st = maskView(st);                                                 // 打了码的字先换掉：后头谁也拿不到原字
   if (st.blind){ const p = planBlind(st, mk); if (p) return p; }     // 没有字可排就照常
   const S = SIZES[st.orient] || SIZES.portrait;
   const COL0 = S.w - S.pad * 2;
@@ -1292,6 +1443,7 @@ function drawGround(ctx, st, W, H, idx){
 }
 
 function renderPage(canvas, st, plan, idx){
+  st = maskView(st);
   if (plan.blind) return renderBlind(canvas, st, plan, idx);
   const { S, W, H, COL, box, stack, pages, ch, title } = plan;
   const ctx = canvas.getContext('2d');
@@ -1303,6 +1455,7 @@ function renderPage(canvas, st, plan, idx){
   // 判据必须用「调完亮度之后」的纸色，不然纸调暗了这些还留在浅色上。
   const mean = paperMean(st.paper, st.paperLight);
   const dark = relLum(mean) < 0.34;
+  MASK_NOW = { style: maskStyleOf(st), ground: plan.ground ? MASK_NOW.ground : rgb2css(mean) };      // 盲盒的内页跟着封面的底色
   // 题头/出处/日期/线的颜色：auto 就跟着纸深浅走，指定了就用指定的
   const custom = st.metaInk && st.metaInk !== 'auto' ? inkOf(st.metaInk) : null;
   const grey = custom || (dark ? 'rgba(248,245,238,.62)' : GREY);
@@ -1533,7 +1686,10 @@ function bClauses(text){
 }
 
 const B_STOP = new Set([...'的了是在我你他她它们这那和与就也都不有没很又再把被让给到从向对于而且但或之其着过吗呢吧啊呀哦哪什么怎一个上下里来去说要会能可以还只才因为所以如果虽然已经自己什么时候没有我们你们他们']);
-function bWords(text){
+// v3：整个词是虚的（「不用」「这些」「没有」），也不拿去当巨字 —— 早先「不用」里的「用」当过一回整张的主角
+const B_STOP_WORDS = new Set('不用 不要 不是 不会 不能 不必 没有 可以 已经 这些 那些 这个 那个 一些 一点 什么 怎么 这样 那样 只是 还是 就是 但是 因为 所以 如果 虽然 然后 时候 自己 知道 觉得 起来 出来 进来 过来 过去 下来 上来 一样 一直 一下 一切 有些 有人 有点 我们 你们 他们 她们 它们'.split(' '));
+const B_STOP3 = new Set([...'用些该将已曾便即则乃亦']);
+function bWords(text, v3){
   const keep = [];
   try {
     const seg = new Intl.Segmenter('zh', { granularity: 'word' });
@@ -1544,13 +1700,14 @@ function bWords(text){
       if (len < 1 || len > 2) continue;
       if ([...w].every(c => B_STOP.has(c))) continue;
       if (len === 1 && B_STOP.has(w)) continue;
+      if (v3 && (B_STOP_WORDS.has(w) || [...w].every(c => B_STOP.has(c) || B_STOP3.has(c)))) continue;
       keep.push({ t: w, w: len === 2 ? 3 : 2 });
     }
   } catch {}
   return keep;
 }
 const B_THIN = '一二三十丁了人入八小不卜刁几儿乙厂';
-const bDense = t => [...t].find(c => !B_THIN.includes(c)) || null;
+const bDense = t => [...t].find(c => !B_THIN.includes(c) && c !== MASK_CH) || null;      // 打了码的字不当巨字（那是一整块黑）
 function bWeighted(rnd, list){
   const sum = list.reduce((a, x) => a + (x.w || 1), 0);
   let r = rnd() * sum;
@@ -1582,7 +1739,10 @@ function bHero(st, clauses, rnd){
     const units = bUnits(title).filter(u => !u.punct).map(u => ({ ...u, src: 'title' }));
     if (units.length && units.length <= 12) cands.push({ t: title, units, w: 5, title: true });
   }
-  const src = st.text || '', many = clauses.length > 6, judge = c => many ? bJudge(src, c) : 1;
+  // v3：短的也过一遍「像不像话」（收着用）。早先只有长文才问，两句话的时候「人的本子里」「本子里」这种半截话
+  //     跟「路还在脚下」机会一样大。
+  const v3 = (st.blind || {}).v >= 3, src = st.text || '', many = clauses.length > 6, judge = c => many ? bJudge(src, c) : v3 ? Math.max(.3, Math.min(2, bJudge(src, c))) : 1;
+  const whole = v3 && !many && clauses.some(c => c.n >= 2 && c.n <= 10);      // 有现成的整句可挑
   for (const c of clauses)
     if (c.n >= 2 && c.n <= (many ? 12 : 10)) cands.push({ t: c.t, units: c.units, w: (c.n <= 7 ? 2 : many ? 1.5 : 1) * (c.n < 4 && many ? .5 : 1) * judge(c) });
   // 整句太长的，从句尾往回取几个词（「……肩上那一点没化的雪」取「没化的雪」）
@@ -1591,7 +1751,8 @@ function bHero(st, clauses, rnd){
       const ws = [...new Intl.Segmenter('zh', { granularity: 'word' }).segment(c.t)].map(q => q.segment).filter(q => q.trim()); let n = 0;
       for (let i = ws.length - 1; i > 0; i--){
         n += bUnits(ws[i]).length; if (n > 8) break;
-        if (n >= 2 && !B_STOP.has(ws[i][0])) cands.push({ t: c.units.slice(-n).map((u, q) => (q && u.sp ? ' ' : '') + u.t).join(''), units: c.units.slice(-n), w: (n >= 3 && n <= 6 ? 2 : 1) * (many ? (n < 4 ? .15 : .6) : 1) });
+        if (v3 && /[个位只条张本件名]$/.test(ws[i - 1])) continue;                 // 「一个｜人的本子里」：量词后头那个字是被数的东西，从这儿起头就是半截
+        if (n >= 2 && !B_STOP.has(ws[i][0])) cands.push({ t: c.units.slice(-n).map((u, q) => (q && u.sp ? ' ' : '') + u.t).join(''), units: c.units.slice(-n), w: (n >= 3 && n <= 6 ? 2 : 1) * (many ? (n < 4 ? .15 : .6) : 1) * (whole ? .18 : 1) });
       }
     } catch {}
   }
@@ -1599,6 +1760,8 @@ function bHero(st, clauses, rnd){
     const c = clauses.reduce((a, b) => (b.n < a.n ? b : a));
     cands.push({ t: c.units.slice(0, 8).map((u, q) => (q && u.sp ? ' ' : '') + u.t).join(''), units: c.units.slice(0, 8), w: 1 });
   }
+  // 打了码的字当主角，就是一张大黑条：全是码的几乎不挑，带着码的少挑
+  for (const c of cands){ const k = c.units.filter(u => u.t === MASK_CH).length; if (k) c.w *= k >= c.units.length ? .02 : .35; }
   return cands.length ? bWeighted(rnd, cands) : null;
 }
 function spansOfText(spans, text){
@@ -1693,7 +1856,7 @@ function bPaletteForPaper(st, paper, light, rnd, ownInk){
   return { id: 'paper', paper, light, g, i: ink, a: take(), b: take(), m: dark ? 'night' : 'clear' };
 }
 // 一套颜色有多少机会：泥不掷，灰扑扑的少掷，刺眼的少掷（面板上照样点得到）
-function bPalW(p){
+function bPalW(p, v3){
   const [L, C, h] = bLch(p.g);
   if (L < .45 && C > .012 && bHueIn(h, 26, 165)) return 0;        // 暗褐、暗橄榄
   if (L < .38 && C < .075 && bHueIn(h, 292, 335)) return .12;      // 发灰的暗紫
@@ -1701,14 +1864,16 @@ function bPalW(p){
   if (L > .26 && L < .74 && C < (L < .36 ? .028 : .035)) return 0;                  // 不黑不白的灰
   if (bHueIn(h, 80, 112) && L < .86 && C > .05) return 0;       // 芥末
   if (bHueIn(h, 98, 136) && C > .13) return 0;                    // 荧光黄绿
-  if (C > .165) return L > .88 ? .05 : .3;                        // 荧光
+  if (C > .165) return L > .88 ? .05 : v3 ? .15 : .3;             // 荧光
+  if (v3 && C > .125 && L > .55 && L < .88) return .45;           // v3：又艳又不深不浅的一整张底（电光青、宝蓝），少掷
   return p.src === 'first' ? 1.3 : bIsQuiet(p) ? 2.2 : 1;
 }
 function bPalette(st, rnd, own){
+  const v3 = (st.blind || {}).v >= 3;
   if (own.paper) return bPaletteForPaper(st, st.paper, st.paperLight, rnd, own.ink);
   const ps = packs(), k = rnd(), src = k < .3 ? 'first' : k < .5 ? 'cn' : k < .66 ? 'jp' : k < .82 ? 'intl' : 'tune';
   if (ps.length && !own.ink && rnd() < .1) return bPaletteForPaper(st, 'pk:' + ps[Math.floor(rnd() * ps.length)].key, 0, rnd, false);      // 偶尔铺一张装好的真纸
-  let pal = src === 'tune' ? bTune(rnd) : { ...bWeighted(rnd, B_PALETTES.filter(p => p.src === src && bPalW(p)).map(p => ({ p, w: bPalW(p) }))).p };
+  let pal = src === 'tune' ? bTune(rnd, v3) : { ...bWeighted(rnd, B_PALETTES.filter(p => p.src === src && bPalW(p, v3)).map(p => ({ p, w: bPalW(p, v3) }))).p };
   if (own.ink){
     const c = bHex(shade(hex2rgb(inkOf(st.ink)), (st.inkLight || 0) / 100));
     // 指定了自己的墨，底就得让墨：挑一张读得出来的
@@ -1719,7 +1884,7 @@ function bPalette(st, rnd, own){
     pal.i = c;
   }
   pal.m = relLum(hex2rgb(pal.g)) < .3 ? 'night' : 'clear';
-  return own.ink ? pal : bClean2(pal);
+  return own.ink ? pal : bClean2(pal, v3);
 }
 
 // ════════════════════════════════════════════════════════════════════
@@ -1808,7 +1973,11 @@ function bOklch(L, C, h){
   return bHex(at(c).map(v => 255 * (v <= .0031308 ? 12.92 * Math.max(0, v) : 1.055 * Math.pow(Math.min(1, v), 1 / 2.4) - .055)));
 }
 const B_HARMONY = { mono: [0, 0], near: [28, -32], contra: [180, 150], split: [150, 210], tri: [120, 240] };
-function bTune(rnd){
+// v3：现调的也过「不掷泥」那道关（bPalW）。早先它绕过去了 —— 橄榄底、卡其底、荧光黄都是从这儿漏出来的。
+function bTune(rnd, v3){
+  for (let k = 0; ; k++){ const p = bTune0(rnd); if (!v3 || k >= 12) return p; const w = bPalW(p, true); if (w >= 1 || (w > 0 && rnd() < w)) return p; }
+}
+function bTune0(rnd){
   const R = (a, b) => a + (b - a) * rnd(), h = rnd() * 360, rel = Object.keys(B_HARMONY)[Math.floor(rnd() * 5)], [da, db] = B_HARMONY[rel], k = rnd();
   let g, i, a, b;
   if (k < .42){ g = bOklch(R(.935, .975), R(.006, .022), h); i = bOklch(R(.2, .28), R(.02, .05), h + da * .5); a = bOklch(R(.48, .6), R(.12, .19), h + da); b = bOklch(R(.45, .58), R(.1, .17), h + db); }
@@ -2945,7 +3114,7 @@ const BLIND_POST = {
     bFull(cv, x => {
       x.fillStyle = '#060606'; x.fillRect(0, 0, W, H); const h = H * k, full = W / H > 1;
       const w = full ? W * k : W, hh = full ? h : h; x.save(); x.beginPath(); x.rect((W - w) / 2, top, w, hh); x.clip(); const s = Math.max(w / W, hh / H); x.drawImage(src, (W - W * s) / 2, top + (hh - H * s) / 2, W * s, H * s); x.restore();
-      const t = E.subtitle || ''; if (!t) return;
+      const t = (E.subtitle || '').split(MASK_CH).join('■'); if (!t) return;      // 字幕里打了码的字：一个黑块
       let s1 = 40 * E.u * DPR; x.font = `${s1}px ${E.fonts.body}`; const tw = x.measureText(t).width; if (tw > W * .86){ s1 *= W * .86 / tw; x.font = `${s1}px ${E.fonts.body}`; }
       x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = E.maybe(.5) ? '#f4e27a' : '#f5f2ea'; x.strokeStyle = 'rgba(0,0,0,.8)'; x.lineWidth = s1 * .09; x.lineJoin = 'round'; const y = top + hh + (H - top - hh) * .46; x.strokeText(t, W / 2, y); x.fillText(t, W / 2, y);
     });
@@ -3075,11 +3244,17 @@ function blindStage(st, S, rnd, pal, fonts, mk, margin = .056){
   // 词缝：大字、诗行断开的时候，不许断在一个词当中
   let seams = null;
   const isSeam = u => { if (u.at === undefined || u.src === 'title') return true; if (!seams){ seams = new Set(); try { for (const s of new Intl.Segmenter('zh', { granularity: 'word' }).segment(B.text)) seams.add(s.index); } catch { return true; } } return seams.has(u.at) && !'着了过的地得们吗呢吧啊'.includes(u.t); };
+  B.isSeam = isSeam;
+  // v3：读的字最小多大（1080 宽的版面上）。字少的时候没有理由小 —— 22 的字放到手机上只有八号，
+  //     一句话缩在角落里要眯着眼找。字越少，下限越高；长文不动。
+  B.floor = () => !B.v3 ? 0 : B.N <= 40 ? 30 : B.N <= 90 ? 27 : B.N <= 150 ? 24 : 0;
   // 拆成差不多齐的几行
   B.split = (units, n) => {
     const out = [], total = B.emOf(units); let cur = [], acc = 0;
     const at = [0]; for (const u of units) at.push(at[at.length - 1] + B.em(u.t));
-    const cuts = []; for (let k = 1; k < n; k++){ let best = -1, cost = 1e9; for (let i = (cuts[cuts.length - 1] || 0) + 1; i < units.length; i++){ const c = Math.abs(at[i] - total * k / n) + (isSeam(units[i]) && !units[i].punct ? 0 : 1.7); if (c < cost){ cost = c; best = i; } } if (best > 0) cuts.push(best); }
+    // v3：断在小句的开头最好（原文里它前头是个句读）；量词后头不断（「一个｜人」）
+    const turn = i => !B.v3 ? 0 : (units[i].at > 0 && units[i].src !== 'title' && B.text && B_PUNCT.test(B.text[units[i].at - 1]) ? -1.2 : 0) + ('个位只条张本件名'.includes(units[i - 1].t) && !units[i].punct ? 1 : 0);
+    const cuts = []; for (let k = 1; k < n; k++){ let best = -1, cost = 1e9; for (let i = (cuts[cuts.length - 1] || 0) + 1; i < units.length; i++){ const c = Math.abs(at[i] - total * k / n) + (isSeam(units[i]) && !units[i].punct ? 0 : 1.7) + turn(i); if (c < cost){ cost = c; best = i; } } if (best > 0) cuts.push(best); }
     units.forEach((u, i) => { if (cuts.includes(i)){ out.push(cur); cur = []; } cur.push(u); });
     out.push(cur);
     return out;
@@ -3089,6 +3264,8 @@ function blindStage(st, S, rnd, pal, fonts, mk, margin = .056){
   // 折行走拾句自己的 buildItems（避头尾、段落都在里头）。
   B.body = (x, y, w, h, { vertical = false, max = 34, min = 22, va = 'top', ha, align = 'left', c = pal.i, layer } = {}) => {
     if (B.solo) return { x, y, w, h: 0, s: max };                   // 就这么一句，主角就是全文，不必再抄一遍
+    // v3：字少，正文就别缩着 —— 下限抬高，上限也跟着放开（框里放得下才会用到）
+    if (B.floor()){ min = Math.max(min, B.floor()); max = Math.max(Math.round(max * (B.N <= 30 ? 1.4 : B.N <= 60 ? 1.22 : 1.1)), min + 6); }
     // 短的、有好几小句的，按诗排：一句一行，长句在词缝里折，行首错落
     if (B.verse === undefined) B.verse = B.cjk && B.N <= 100 && B.clauses.length >= 2 && B.clauses.length <= 10 && (B.verseRnd || rnd)() < .8 ? bP(B.verseRnd || rnd, ['flush', 'stair', 'loose', 'loose', 'hang']) : '';
     if (B.verse && w >= 90 && h >= 50){ const got = B.verseBody(x, y, w, h, { vertical, max: Math.round(max * 1.12), min, va, ha, align, c, layer }); if (got) return got; }
@@ -3226,13 +3403,18 @@ function blindStage(st, S, rnd, pal, fonts, mk, margin = .056){
 const bFont = (B, f, s) => `${(B.fonts[f + 'W'] || '')}${s}px ${B.fonts[f] || B.fonts.body}`;
 
 // 不等宽的一叠行：把单位按顺序灌进去。灌不完返回 null。
-function bFlow(B, units, s, lines, f = 'body', gap = 0){
-  const out = []; let i = 0;
+// v3 多两样（opt）：
+//   seam ＝ 不把一个词拆在两行（「纸｜页」「有人｜说」）：一个词在这行剩下的地方放不下、下一行又放得下，就整个带下去；
+//   tail ＝ 末行不许只剩一个字（「……这算不算一种交｜换？」）：碰上就算没灌成，调用方会换一个字号再灌。
+function bFlow(B, units, s, lines, f = 'body', gap = 0, opt = {}){
+  const out = [], v3 = !!B.v3, seam = v3 && opt.seam, tail = v3 && opt.tail !== false; let i = 0;
+  const wordW = k => { let w = 0, j = k; do { w += (B.em(units[j].t, f) + gap) * s; j++; } while (j < units.length && j - k < 4 && !units[j].punct && !B.isSeam(units[j])); return w; };
   for (const ln of lines){
     let x = ln.x0, n = 0;
     while (i < units.length){
       const u = units[i], w = (B.em(u.t, f) + gap + (n && u.sp ? .28 : 0)) * s;
       const hang = u.punct && NO_START.includes(u.t[0]);
+      if (seam && n && !u.punct && !u.latin && B.isSeam(u)){ const ww = wordW(i); if (ww > w + 1 && x + ww > ln.x1 + .5 && ww <= (ln.x1 - ln.x0) * .9) break; }
       if (n && x + w > ln.x1 + (hang ? s * .7 : .5)){
         // 句读不站行首：挂不住的，就把前一个字一起带下去
         while (n > 1 && units[i].punct && NO_START.includes(units[i].t[0])){ const back = out.pop(); i--; n--; x = back.x - B.em(back.u.t, f) * s / 2; }
@@ -3246,7 +3428,10 @@ function bFlow(B, units, s, lines, f = 'body', gap = 0){
       x += ew + gap * s; i++; n++;
     }
     ln.n = n; ln.end = x;
-    if (i >= units.length) return out;
+    if (i >= units.length){
+      if (tail && out.length > 6){ const last = out.filter(g => g.line === ln && !g.u.punct).length, used = new Set(out.map(g => g.line)).size; if (used > 1 && last < 2) return null; }
+      return out;
+    }
   }
   return null;
 }
@@ -3321,7 +3506,7 @@ const BLIND_COMPS = [
     ok: B => B.clauses.length >= 2 && B.clauses.length <= 9 && B.N <= 96, run(B){
     // 骰子：落点都在六栏的格线上，字只有三个号，大的那几个字贴着纸边
     const { P, I, maybe, pal, A } = B, rows = B.clauses.flatMap(c => c.n > 6 ? B.split(c.full, Math.ceil(c.n / 6)) : [c.full]), n = rows.length, col = A.w / 6, hit = maybe(.6) && B.keyClause ? Math.max(0, rows.findIndex(r => r.includes(B.keyClause.units[0]))) : I(0, n - 1), l = B.layer('hero', { read: true, gentle: true, body: B.N > 60 }); if (n > 10) return false;
-    const small = Math.max(26, Math.min(44, A.h / n * .36)) * B.u, mid = Math.min(small * 1.9, A.h / n * .6), keyS = Math.min(A.w * P([.72, .9, 1]) / B.emOf(rows[hit]), A.h * .24);
+    const small = Math.max(26, B.floor(), Math.min(44, A.h / n * .36)) * B.u, mid = Math.min(small * 1.9, A.h / n * .6), keyS = Math.min(A.w * P([.72, .9, 1]) / B.emOf(rows[hit]), A.h * .24);
     const ss = rows.map((r, i) => Math.min(i === hit ? keyS : P([small, small, mid]), A.w * .9 / B.emOf(r))), total = ss.reduce((a, b) => a + b, 0) * 1.1, air = A.h - total; if (air < n * 10) return false;
     const ws = rows.map(() => P([.3, .6, 1.4, 2.6])), sum = ws.slice(1).reduce((a, b) => a + b, 0) || 1; let y = A.y, at = I(0, 3), last = -1;
     rows.forEach((r, i) => {
@@ -3608,6 +3793,29 @@ const BLIND_COMPS = [
     // 拼板：每个字撑满自己那一格，胖的胖瘦的瘦
     const { R, pal, A, maybe, rnd } = B, whole = B.N <= 18 && (B.N <= 9 || !B.hero || maybe(.6)), us = whole ? B.core : B.hero.units; if (us.some(u => u.latin)) return false;
     const zoneH = whole ? A.h : A.h * R(.56, .66), top = whole || maybe(.6), gap = R(10, 18) * B.u, l = B.layer('hero', whole ? { read: true, gentle: true } : {}), hit = maybe(.6) ? Math.floor(rnd() * us.length) : -1, twoTone = maybe(.25), cutAt = Math.ceil(us.length * R(.4, .7)); let bad = false;
+    if (B.v3){
+      // v3：行就是行，列就是列。早先左右、上下混着切，「下了又停」切成过「下又了停」，横着读竖着读都不对。
+      // 现在只一行一行从上往下切，行里从左到右 —— 跟平常读字的方向一样，没有第二种读法。
+      // （试过也给「一列一列从右往左」：两行两列的时候横着读竖着读都通，又乱了。）
+      // 在哪儿换行，尽量落在词缝上（B.split）。胖的还是胖，瘦的还是瘦。
+      const zx = A.x - gap / 2, zy = top ? A.y : A.y + A.h - zoneH, zw = A.w + gap, n = us.length;
+      const lay = (vert, groups) => {
+        const cells = [], main = vert ? zw : zoneH, cross = vert ? zoneH : zw, ws = groups.map(g => Math.sqrt(g.length) * R(.6, 1.7)), sum = ws.reduce((a, b) => a + b, 0); let p = 0;
+        groups.forEach((g, gi) => {
+          const band = main * ws[gi] / sum, ks = g.map(() => R(.78, 1.28)), ksum = ks.reduce((a, b) => a + b, 0); let q = 0;
+          g.forEach((u, i) => { const len = cross * ks[i] / ksum; cells.push(vert ? { u, x: zx + zw - p - band, y: zy + q, w: band, h: len } : { u, x: zx + q, y: zy + p, w: len, h: band }); q += len; });
+          p += band;
+        });
+        return cells.every(c => Math.min(c.w, c.h) >= 70 && c.w / c.h <= 2.2 && c.h / c.w <= 2.1) ? cells : null;
+      };
+      const gr = Math.round(Math.sqrt(n * zoneH / zw)), plans = [];
+      if (whole && B.clauses.length > 1 && maybe(.5)) plans.push([false, B.clauses.flatMap(c => c.n > 5 ? B.split(c.units, Math.ceil(c.n / 4)) : [c.units])]);
+      for (const d of [0, 1, -1]){ const G = gr + d; if (G >= 1 && G <= n) plans.push([false, B.split(us, G)]); }
+      let cells = null;
+      for (const [vert, groups] of plans){ for (let k = 0; k < 14 && !cells; k++) cells = lay(vert, groups); if (cells) break; }
+      if (!cells) return false;
+      for (const c of cells) B.glyph(l, c.u, c.x + c.w / 2, c.y + c.h / 2, 100, { cell: [c.w - gap, c.h - gap], c: us.indexOf(c.u) === hit || twoTone && us.indexOf(c.u) < cutAt ? pal.a : pal.i });
+    } else {
     const cut = (x, y, w, h, list) => {
       if (list.length === 1){ if (Math.min(w, h) < 70 || w / h > 2.2 || h / w > 2.1) bad = true; B.glyph(l, list[0], x + w / 2, y + h / 2, 100, { cell: [w - gap, h - gap], c: us.indexOf(list[0]) === hit || twoTone && us.indexOf(list[0]) < cutAt ? pal.a : pal.i }); return; }
       const k = list.length === 2 ? 1 : Math.max(1, Math.min(list.length - 1, Math.round(list.length * R(.32, .68)))), t = Math.max(.27, Math.min(.73, k / list.length + R(-.13, .13)));
@@ -3616,6 +3824,7 @@ const BLIND_COMPS = [
     if (whole && B.clauses.length > 1 && maybe(.5)){ const hs = B.clauses.map(c => Math.sqrt(c.n) * R(.8, 1.3)), sum = hs.reduce((a, b) => a + b, 0); let y = A.y; B.clauses.forEach((c, i) => { const h = A.h * hs[i] / sum; cut(A.x - gap / 2, y, A.w + gap, h, c.units); y += h; }); }
     else cut(A.x - gap / 2, top ? A.y : A.y + A.h - zoneH, A.w + gap, zoneH, us);
     if (bad) return false;
+    }
     if (whole) return true;
     const g = 44 * B.u, rest = A.h - zoneH - g;
     return !!B.body(A.x + (maybe(.4) ? A.w / 3 : 0), top ? A.y + zoneH + g : A.y, A.w * .64, rest, { max: 30, va: top ? 'top' : 'bottom' }) || !!B.body(A.x, top ? A.y + zoneH + g : A.y, A.w, rest, { max: 28, min: 20 });
@@ -3664,7 +3873,7 @@ const BLIND_QUIET = [
     if (v){ const s = Math.min(A.h * 1.12 / B.colLen(us), A.w * .72); B.col(d, us, A.x + A.w * P([.3, .62]), A.y - s * .05, s, { c: pal.i, a: al }); }
     else { const s = Math.min(A.w * 1.16 / Math.max(...rows.map(r => B.emOf(r))), A.h * .36), y = A.y + (A.h - s * rows.length) * R(.15, .85); rows.forEach((r, i) => B.row(d, r, A.x - s * R(0, .2) + (i % 2) * s * .3, y + s * (i + .5), s, { align: 'left', c: pal.i, a: al })); }
     const cs = B.clauses, n = cs.length, col = A.w / 12, l = B.layer('hero', { read: true, body: true, quiet: true });
-    const z = Math.min(44 * B.u, A.h * .86 / n * .55, A.w * .8 / Math.max(...cs.map(c => B.emOf(c.full, 'body')))); if (z < 23) return false;
+    const z = Math.min(44 * B.u, A.h * .86 / n * .55, A.w * .8 / Math.max(...cs.map(c => B.emOf(c.full, 'body')))); if (z < Math.max(23, B.floor())) return false;
     if (v && cs.every(c => B.colLen(c.full, 'body', .08) * z < A.h * .7)){ const w = Math.min(z * 2.1, A.w * .9 / n); let x = A.x + A.w - (A.w - w * n) * P([.2, .5, .8]); cs.forEach((c, i) => { x -= w; const len = B.colLen(c.full, 'body', .08) * z; B.col(l, c.full, x + w / 2, A.y + (A.h - len) * Math.min(1, (i + R(0, .7)) / Math.max(1, n)), z, { f: 'body', gap: .08, c: pal.i }); }); return true; }
     const pitch = Math.min(A.h * .9 / n, z * R(2, 3.1)); let y = A.y + (A.h - pitch * n) * P([0, .5, 1]), at = I(0, 3);
     cs.forEach((c, i) => { const room = Math.floor((A.w - B.emOf(c.full, 'body') * z) / col); at = Math.max(0, Math.min(room, at + I(-2, 3))); B.row(l, c.full, A.x + at * col, y + pitch / 2, z, { f: 'body', align: 'left', c: pal.i }); y += pitch; });
@@ -3675,8 +3884,8 @@ const BLIND_QUIET = [
     ok: B => B.clauses.length >= 2 && B.clauses.length <= 12 && B.N <= 120, run(B){
     // 错落：一句一落，有的重有的轻，像说话时的气口
     const { R, P, I, pal, A, maybe } = B, cs = B.clauses, n = cs.length, v = B.cjk && maybe(.5), key = B.keyClause, l = B.layer('hero', { read: true, gentle: true, body: B.N > 46, quiet: true });
-    const base = Math.min(52 * B.u, (v ? A.w : A.h) / n * .46), sz = c => c === key ? base * R(1.9, 3) : base * P([.62, .74, 1, 1]), al = c => c === key ? 1 : P([.9, .66, .5, .38]), side = v ? A.h : A.w, len = (c, s) => (v ? B.colLen(c.full, 'hero', .06) : B.emOf(c.full, 'hero', .03)) * s;
-    const ss = cs.map(c => Math.min(sz(c), side * .94 / len(c, 1))); if (Math.min(...ss) < 21) return false;
+    const base = Math.min(52 * B.u, (v ? A.w : A.h) / n * .46), sz = c => c === key ? base * R(1.9, 3) : base * P([.62, .74, 1, 1]), al = c => c === key ? 1 : Math.max(P([.9, .66, .5, .38]), B.floor() >= 30 ? .62 : B.v3 ? .5 : 0), side = v ? A.h : A.w, len = (c, s) => (v ? B.colLen(c.full, 'hero', .06) : B.emOf(c.full, 'hero', .03)) * s;
+    const ss = cs.map(c => Math.min(Math.max(sz(c), B.floor()), side * .94 / len(c, 1))); if (Math.min(...ss) < Math.max(21, B.floor())) return false;
     const step = side / 12, total = ss.reduce((a, b) => a + b * 1.25, 0), room0 = (v ? A.w : A.h) - total; if (room0 < 0) return false;
     const gaps = cs.map(() => P([.3, .6, 1, 1.9])), gs = gaps.slice(1).reduce((a, b) => a + b, 0) || 1, use = room0 * R(.55, .95); let p = (room0 - use) * P([0, .5]), at = I(0, 4);
     cs.forEach((c, i) => {
@@ -3815,7 +4024,7 @@ const BLIND_QUIET = [
     ok: B => B.clauses.length >= 2 && B.clauses.length <= 10 && B.N <= 150, run(B){
     // 轴线：一根看不见的轴，句子一左一右地靠着它，从纸顶走到纸底
     const { R, P, pal, A, maybe } = B, cs = B.clauses.flatMap(c => c !== B.keyClause && c.n > 9 ? B.split(c.full, 2).map(full => ({ full, of: c })) : [{ full: c.full, of: c }]), n = cs.length, ax = A.x + A.w * P([.382, .382, .5, .618]), room = i => i % 2 ? ax - A.x : A.x + A.w - ax, flip = maybe(.4) ? 1 : 0, side = i => (i + flip) % 2;
-    const key = cs.findIndex(c => c.of === B.keyClause), gut = 16 * B.u, kRows = B.split(cs[key].full, cs[key].full.length > 4 ? 2 : 1), kS = Math.min(A.w * .96 / Math.max(...kRows.map(r => B.emOf(r))), A.h * .17), s = Math.min(46 * B.u, kS * .5, ...cs.map((c, i) => i === key ? 1e4 : (room(side(i)) - gut) / B.emOf(c.full, 'body'))); if (s < 24 || kS < 64) return false;
+    const key = cs.findIndex(c => c.of === B.keyClause), gut = 16 * B.u, kRows = B.split(cs[key].full, cs[key].full.length > 4 ? 2 : 1), kS = Math.min(A.w * .96 / Math.max(...kRows.map(r => B.emOf(r))), A.h * .17), s = Math.min(46 * B.u, kS * .5, ...cs.map((c, i) => i === key ? 1e4 : (room(side(i)) - gut) / B.emOf(c.full, 'body'))); if (s < Math.max(24, B.floor()) || kS < 64) return false;
     const hs = cs.map((c, i) => i === key ? kS * 1.12 * kRows.length : s * 1.5), sum = hs.reduce((a, b) => a + b, 0), air = A.h - sum; if (air < 0) return false;
     const g = cs.slice(1).map(() => P([.4, 1, 1, 2.6])), gs = g.reduce((a, b) => a + b, 0) || 1, l = B.layer('hero', { read: true, gentle: true, quiet: true }), b = B.layer('hero', { read: true, body: true, quiet: true }); let y = A.y;
     cs.forEach((c, i) => {
@@ -4024,7 +4233,7 @@ const BLIND_MORE = [
     const { R, pal, A, maybe } = B, us = B.units, gap = R(0, .1), cap = Math.round(Math.min(92, Math.sqrt(A.w * A.h / B.N) * .52));
     for (let s = cap; s >= 27; s--){
       const lh = s * 1.9, rows = Math.floor(A.h * .84 / lh), lines = []; for (let i = 0; i < rows; i++) lines.push({ x0: A.x + s * .3, x1: A.x + A.w - s * .3, y: i * lh });
-      const got = bFlow(B, us, s, lines, 'hero', gap); if (!got) continue;
+      const got = bFlow(B, us, s, lines, 'hero', gap, { seam: true }); if (!got) continue;
       const used = got[got.length - 1].y + s, y0 = A.y + (A.h - used) * R(.3, .7) + s / 2, amp = Math.min(s * R(.34, .6), lh * .42), lam = R(300, 720), drift = R(-.9, .9), l = B.layer('hero', { read: true, gentle: true, body: s < 52 }), key = maybe(.7);
       for (const g of got){ const ph = g.x / lam * 6.28 + g.y / lh * drift; B.glyph(l, g.u, g.x, y0 + g.y + Math.sin(ph) * amp, s, { r: Math.cos(ph) * amp * 6.28 / lam * .8, c: key && B.isKey(g.u) ? pal.a : pal.i }); }
       return true;
@@ -4037,7 +4246,7 @@ const BLIND_MORE = [
     const { R, pal, A } = B, us = B.units, zone = A.h * .6, cap = Math.round(Math.min(86, Math.sqrt(A.w * A.h / B.N) * .5));
     for (let s = cap; s >= 27; s--){
       const lh = s * 1.75, rows = Math.floor(zone / lh), lines = []; for (let i = 0; i < rows; i++) lines.push({ x0: A.x, x1: A.x + A.w * .96, y: A.y + s / 2 + i * lh });
-      const got = bFlow(B, us, s, lines, 'hero'); if (!got) continue;
+      const got = bFlow(B, us, s, lines, 'hero', 0, { tail: false }); if (!got) continue;
       const t0 = R(.34, .55), l = B.layer('hero', { read: true, gentle: true, body: s < 52, quiet: true }), n = got.length, yEnd = got[n - 1].y, drop = A.y + A.h - s * .6 - yEnd, ps = [];
       got.forEach((g, i) => { const t = Math.max(0, (i / (n - 1) - t0) / (1 - t0)), k = t * t; ps.push({ g, k, x: Math.max(A.x + s / 2, Math.min(A.x + A.w - s / 2, g.x + R(-1, 1) * k * s * 1.1)), y: Math.min(A.y + A.h - s * .55, g.y + k * drop * R(.86, 1)) }); });
       // 散是散，别两个字摞在一起
@@ -4064,7 +4273,7 @@ const BLIND_MORE = [
     const ratio = { moon: 1, drop: 1.22, glass: 1.35, leaf: 1.4 }[kind], size = P([.72, .86, 1]), hgt = Math.min(A.h, A.w * ratio) * size, wid = Math.min(A.w, hgt / ratio * (ratio > 1 ? 1.12 : 1)), y0 = A.y + (A.h - hgt) * P([.2, .5, .5, .8]), cx = W / 2 + (A.w - wid) * P([0, 0, .4, -.4]);
     for (let s = 110; s >= 24; s--){
       const lh = s * 1.5, rows = Math.floor(hgt / lh), lines = []; for (let i = 0; i < rows; i++){ const t = (i + .5) / rows, half = shapes[kind](t) * wid / 2; lines.push({ x0: cx - half, x1: cx + half, y: y0 + (i + .5) * hgt / rows }); }
-      const got = bFlow(B, B.units, s, lines, 'hero'); if (!got) continue;
+      const got = bFlow(B, B.units, s, lines, 'hero', 0, { seam: true, tail: false }); if (!got) continue;
       const used = new Set(got.map(g => g.line)); if (used.size < Math.max(4, rows * .86) || rows < 5) return false;
       const l = B.layer('hero', { read: true, gentle: true, body: s < 52, quiet: true });
       for (const g of got){ const ln = g.line, slack = ln.x1 - ln.end, last = got[got.length - 1].line === ln, idx = got.filter(q => q.line === ln).indexOf(g), dx = last || slack < 0 ? slack / 2 : 0, just = !last && slack > 0 && ln.n > 1 ? slack / (ln.n - 1) * idx : 0; B.glyph(l, g.u, g.x + dx + just, g.y, s, { c: B.isKey(g.u) ? pal.a : pal.i }); }
@@ -4293,9 +4502,9 @@ const BLIND_LONG = [
     const { R, P, I, maybe, pal, A, u } = B, w = A.w * R(.7, 1), x = A.x + (A.w - w) * P([0, 1]), p0 = B.paras[0], cap = B.core[0], us = bUnits(p0.t).slice(1).map(q => ({ ...q, at: q.at + p0.at })), role = bRole(B), rest = B.paras.slice(1);
     for (let m = P([4, 5, 6]); m >= 3; m--) for (let s = 34; s >= 23; s--){
       const pitch = s * 1.85, capS = pitch * (m - 1) + s, lines = []; if (capS > w * .5) continue; let i = 0; for (; i < 60; i++) lines.push({ x0: i < m ? capS + s * .9 : 0, x1: w, y: i * pitch });
-      const flow = bFlow(B, us, s, lines, 'body'); if (!flow) continue;
+      const flow = bFlow(B, us, s, lines, 'body', 0, { tail: false }); if (!flow) continue;
       // 第一段撑不满首字的高，后面几段接着绕
-      let used = lines.filter(q => q.n).length, done = [...flow], next = 0; while (used < m && next < rest.length){ const q = rest[next++], ul = bUnits(q.t).map(k => ({ ...k, at: k.at + q.at })), ls = []; for (let j = used; j < 60; j++) ls.push({ x0: j < m ? capS + s * .9 : 0, x1: w, y: j * pitch }); const f = bFlow(B, ul, s, ls, 'body'); if (!f) break; done = done.concat(f); used += ls.filter(k => k.n).length; }
+      let used = lines.filter(q => q.n).length, done = [...flow], next = 0; while (used < m && next < rest.length){ const q = rest[next++], ul = bUnits(q.t).map(k => ({ ...k, at: k.at + q.at })), ls = []; for (let j = used; j < 60; j++) ls.push({ x0: j < m ? capS + s * .9 : 0, x1: w, y: j * pitch }); const f = bFlow(B, ul, s, ls, 'body', 0, { tail: false }); if (!f) break; done = done.concat(f); used += ls.filter(k => k.n).length; }
       const h1 = Math.max(m, used) * pitch, t = bStack(B, rest.slice(next), w, s, { lead: 1.85, gap: .6, style: role }), all = h1 + (rest.length > next ? s * .5 + t.flow : 0); if (all > A.h) continue;
       const y = A.y + (A.h - all) * P([0, .4, 1]), l = B.layer('body', { read: true }); for (const g of done) B.glyph(l, g.u, x + g.x, y + g.y + s / 2, s, { f: 'body', c: pal.i });
       bPlace(B, l, t.lines, { x, y: y + h1 + s * .5, w, h: 0 }, false); B.glyph(B.layer('hero', { read: true }), cap, x + capS / 2, y + capS / 2, capS, { c: P([pal.i, B.inkAccent]) });
@@ -4510,9 +4719,10 @@ function bAnchor(pal){
 // 淡字用的颜色：点睛跟底隔得远的话（靛底上的琥珀），一淡就成了泥，换成底自己那一家的
 const bKin = pal => { const [L] = bLch(pal.g), [, , ha] = bLch(pal.a), h = bAnchor(pal); return bHueGap(ha, h) < 50 ? pal.a : L < .5 ? bOklch(.74, .1, bDarkHue(h)) : bOklch(.5, .11, h); };
 // 点睛、副色也不许是泥：橄榄、土褐的，换成同一张底上立得住的朱或靛
-function bClean2(pal){
+// v3：暗底上的荧光黄绿（黑底配一行荧光绿）也算 —— 它不暗，早先那条「L < .66」拦不住它
+function bClean2(pal, v3){
   const h = bAnchor(pal), dark = pal.m === 'night', gap = bHueGap(h, 24), swap = () => bToward(dark ? bOklch(.74, .13, gap > 40 ? 30 : 262) : gap > 40 ? bOklch(.54, .18, 28) : bOklch(.42, .13, 262), pal.g, 2.8);
-  const bad = c => { const [L, C, q] = bLch(c); return L < .66 && C > .02 && C < .15 && bHueIn(q, 58, 138); }, q = { ...pal };
+  const bad = c => { const [L, C, q] = bLch(c); return (L < .66 && C > .02 && C < .15 && bHueIn(q, 58, 138)) || (!!v3 && dark && L >= .66 && C > .12 && bHueIn(q, 95, 146)); }, q = { ...pal };
   if (bad(q.a)) q.a = bad(q.b) ? swap() : q.b; if (bad(q.b)) q.b = q.a === pal.b ? swap() : bMix(q.a, q.i, .45);
   return q;
 }
@@ -4628,6 +4838,8 @@ function bTintInk(pal, rnd, force){
 //   🔑 钉住是因为人会接着改：早先主角每次重算都重挑，选中几个字加个粗，整张就换了一张脸。
 //   own ＝ 这一个盒子里，纸 / 字 / 墨哪几样用自己的；pal/fx/post/items/move ＝ 人自己定过的。
 //   v ＝ 2：每个决定各有各的随机流（字数、题头日期一变，不会连累后头的决定）；老盒子没有 v，照老样子算。
+//   v ＝ 3（2026-12-12）：读得对、读得清的那一批规矩（拼板字序、主角不挑半截话、正文字号下限、点睛色过泥关……）。
+//         🔒 这些规矩全都只管 v ≥ 3 的盒子：存下来的老盒子长什么样还是什么样。
 //   keep ＝「存为常用」时记下的：第几把试成的（turn）、版心和题头怎么摆（room）、哪一套字（face）。
 //   amt ＝ 浓度（0–1，不写就是 1）：amt.by.fx / amt.by.post 里是一样一样单调的（{ melt: .4 }）；
 //         amt.fx / amt.post 是 0.20 那根总的，只剩老盒子在用，单调过的那一样不听它。
@@ -4676,7 +4888,7 @@ function planBlind(st, mk){
   }
   const look = bLook(pal, r('look'), bl.look);
   if (!pal.paper && !own.ink && !bl.pal) pal = bTintInk(pal, bRng(bSub(sd.look, 3)).rnd, look.tint);
-  const rr = r('hero'), words = bWords(text), word0 = words.length ? (q => bDense(q.t) ? { ...q, t: q.t } : words.find(w => bDense(w.t)) || q)(bWeighted(rr, words)) : null;
+  const rr = r('hero'), words = bWords(text, bl.v >= 3), word0 = words.length ? (q => bDense(q.t) ? { ...q, t: q.t } : words.find(w => bDense(w.t)) || q)(bWeighted(rr, words)) : null;
   const hero = blindPinned(bl.hero, text, title) || bHero({ ...st, text }, bClauses(text), rr);
   const word = bl.word && text.includes(bl.word) ? { t: bl.word } : word0;
   const fonts = bFonts(st, r('font'), text, (hero ? hero.t : '') + (word ? word.t : '') + text, own.font);
@@ -4703,10 +4915,12 @@ function planBlind(st, mk){
 }
 
 function blindCompose(st, S, pal, fonts, mk, text, hero, word, bl, whole, sd, look, face0){
-  const v2 = bl.v >= 2, info = blindContent(text, hero), draw = bRng(sd.comp).rnd, soft = bIsQuiet(pal);
+  const v2 = bl.v >= 2, v3 = bl.v >= 3, info = blindContent(text, hero), draw = bRng(sd.comp).rnd, soft = bIsQuiet(pal);
   // 空气安静，方案也安静：底和说话的嗓门要是一回事
   const NL = info.N, long = NL >= 130, fit = c => (bFaces(c, look) ? 1 : .12) * (c.long ? (NL >= 150 ? 9 : NL >= 100 ? 2.4 : .7) : NL >= 150 ? (c.dup ? .12 : .45) : NL >= 100 && c.dup ? .6 : 1);
-  const pool = BLIND_COMPS.map((c, i) => ({ c, i, w: fit(c) * c.w * (c.q ? (soft ? 1.3 : .8) * (look.q || 1) : c.warm ? look.warm || 1 : B_LOUD[c.id] ? (soft ? .5 : 1) * (look.loud || .8) : 1) }));
+  // v3：把字压扁拉长撑满一整块的那几种，掷的时候少出一半（点名要它照样有）—— 一拉一压，老宋的骨架就没了，像促销
+  const squash = c => v3 && B_SQUASH[c.id] ? .5 : 1;
+  const pool = BLIND_COMPS.map((c, i) => ({ c, i, w: squash(c) * fit(c) * c.w * (c.q ? (soft ? 1.3 : .8) * (look.q || 1) : c.warm ? look.warm || 1 : B_LOUD[c.id] ? (soft ? .5 : 1) * (look.loud || .8) : 1) }));
   let want = bl.comp ? pool.find(q => q.c.id === bl.comp) : null;                    // 钉住的先试，排不进去再掷
   while (pool.length){
     const it = want || bWeighted(draw, pool), tries = want ? 10 : 3; want = null; pool.splice(pool.indexOf(it), 1);
@@ -4720,7 +4934,7 @@ function blindCompose(st, S, pal, fonts, mk, text, hero, word, bl, whole, sd, lo
       let face = fonts;
       if (!fonts.own){ const cls = bFaces(c, look) || c.face || ['heavySans']; face = kp && face0 ? face0 : fonts.pair(cls[Math.floor(bRng(bSub(sd.font, 60 + it.i)).rnd() * cls.length)]); }
       const B = blindStage(st, S, rnd, pal, face, mk, c.long ? .08 : c.warm ? .074 : .056);
-      Object.assign(B, info, { word, B0: null, look, kin: bKin(pal), inkAccent: bInkAccent(pal), softHero: !/^heavy/.test(face.cls || '') && !/Black|Heavy|900|DuanHei/.test(face.hero + face.heroW), paras: bParas(text, info.cjk), warm: !!c.warm, minBody: bl.post ? 0 : look.min || 0 });
+      Object.assign(B, info, { word, B0: null, look, kin: bKin(pal), inkAccent: bInkAccent(pal), softHero: !/^heavy/.test(face.cls || '') && !/Black|Heavy|900|DuanHei/.test(face.hero + face.heroW), paras: bParas(text, info.cjk), warm: !!c.warm, minBody: bl.post ? 0 : look.min || 0, v3 });
       B.titleUsed = !!(hero && hero.title);
       if (v2) B.verseRnd = own(5);
       B.solo = B.N <= 12 && (!whole || B.N <= 8 || own(1)() < .6);
@@ -4767,12 +4981,15 @@ function blindCompose(st, S, pal, fonts, mk, text, hero, word, bl, whole, sd, lo
         const id = rp.P(look.pane), it = blindNewItem(id, bSub(sd.post, 9), pal, S.w, S.h), h = B.heroRect || { x: B.A.x, y: B.A.y, w: B.A.w, h: B.A.h };
         // 玻璃盖在主角的某一两个字上；正文最多被它挡掉一小半
         const gs = main ? main.ops.filter(o => o.k === 'g') : [], at = () => { const o = gs.length ? rp.P(gs) : { x: h.x + h.w * rp.R(.2, .8), y: h.y + h.h * rp.R(.2, .8), s: 120 }, z = o.cell ? Math.min(...o.cell) : o.s; return { x: o.x + z * rp.R(-.4, .4), y: o.y + z * rp.R(-.4, .4), z }; };
+        // v3：玻璃可以盖字（遮盖也是效果），但读的那一份 —— 不管它是正文还是主角自己 —— 至少留下七成看得清。
+        //     早先只算正文：就一句话的时候主角就是全文，一片马赛克正好把它整句盖没了。
+        const cover = v3 ? B.layers.filter(l => !l.twin && !l.tex && (l.read || l.role === 'body' || l.body || (B.solo && l.role === 'hero'))).flatMap(l => l.ops.filter(op => op.at !== undefined).map(op => blindOpRect(B, op))).filter(Boolean) : boxes.filter(b => main && !main.body);
         let best = null;
         for (let q = 0; q < 12; q++){
-          const a = at(), r = Math.max(S.w * .11, Math.min(S.w * .3, a.z * rp.R(.8, 1.5))), k = id === 'blurp' ? 1 : rp.P([.6, .9, 1.3, 1.8]), hide = boxes.filter(b => main && !main.body).reduce((s, b) => s + Math.max(0, Math.min(a.x + r, b.x + b.w) - Math.max(a.x - r, b.x)) * Math.max(0, Math.min(a.y + r * k, b.y + b.h) - Math.max(a.y - r * k, b.y)), 0) / Math.max(1, boxes.reduce((s, b) => s + b.w * b.h, 0));
+          const a = at(), r = Math.max(S.w * .11, Math.min(S.w * .3, a.z * rp.R(.8, 1.5))), k = id === 'blurp' ? 1 : rp.P([.6, .9, 1.3, 1.8]), hide = cover.reduce((s, b) => s + Math.max(0, Math.min(a.x + r, b.x + b.w) - Math.max(a.x - r, b.x)) * Math.max(0, Math.min(a.y + r * k, b.y + b.h) - Math.max(a.y - r * k, b.y)), 0) / Math.max(1, (v3 ? cover : boxes).reduce((s, b) => s + b.w * b.h, 0));
           if (!best || hide < best.hide) best = { a, r, k, hide }; if (hide < .12) break;
         }
-        if (best.hide < .4){ Object.assign(it, { x: Math.round(best.a.x), y: Math.round(best.a.y), r: Math.round(best.r), rot: 0, front: true }); if (id !== 'blurp') it.q = best.k; B.items = [it]; }
+        if (best.hide < (v3 ? .3 : .4)){ Object.assign(it, { x: Math.round(best.a.x), y: Math.round(best.a.y), r: Math.round(best.r), rot: 0, front: true }); if (id !== 'blurp') it.q = best.k; B.items = [it]; }
       }
       const rq = v2 ? bRng(sd.post) : rp; let ps = bl.post || rq.P(look.post); const still = long || c.long;
       // 长文滤掉那些糊字的修图之后，别落得光秃秃的：补一层轻的空气
@@ -4787,6 +5004,7 @@ const bP = (rnd, arr) => arr[Math.floor(rnd() * arr.length)];
 
 // 满得已经放不下一层淡字的那些
 const B_FULL = Object.fromEntries(['block', 'vblock', 'pack', 'field', 'micro', 'mosaic', 'contour', 'shift', 'image', 'youme', 'void', 'drift', 'ear', 'underlay', 'canon', 'ramp', 'rain', 'giant', 'overprint', 'panel', 'half', 'slit', 'depth', 'frame'].map(k => [k, 1]));
+const B_SQUASH = { block: 1, vblock: 1, pack: 1, skyline: 1, ramp: 1 };
 const B_LOUD = Object.fromEntries(['block', 'vblock', 'pack', 'skyline', 'ramp', 'contour', 'overprint', 'cut', 'shutter', 'slit', 'micro', 'giant', 'grainy', 'shift', 'half', 'mosaic', 'tilt'].map(k => [k, 1]));
 // 垫底的淡字：是从正文里来的回声（没有 at，不算正文）
 function blindUnder(B, rng, c, v2){
@@ -4995,6 +5213,8 @@ function blindDrawOp(x, op, B, cache){
     // 竖排的标点：句读坐右上角，引号括号转九十度（跟普通竖排一个规矩）
     if (op.vp && V_CORNER.includes(op.t)) x.translate(op.s * .5, -op.s * .5); else if (op.vp && V_ROTATE.includes(op.t)) x.rotate(Math.PI / 2);
     if (op.cell){ const w = latin ? x.measureText(op.t).width : ref.w; x.scale(op.cell[0] / Math.max(1, w), op.cell[1] / Math.max(1, ref.h)); }
+    // 打了码的字：照样式画一块，不画字（撑满格子的那种，按字面的宽高画，跟着格子一起被拉开）
+    if (op.t === MASK_CH){ const mw = op.cell ? ref.w : op.s, mh = op.cell ? ref.h : op.s; drawMask(x, -mw / 2, -mh / 2, mw, mh, 1, op.c, false); x.restore(); x.globalAlpha = keep; return; }
     const dy = latin && !op.cell ? 0 : ref.dy;
     if (op.flip) x.scale(1, -1);
     if (op.hole && B.bare) x.globalCompositeOperation = 'destination-out';
@@ -5030,6 +5250,8 @@ const B_POST_WHOLE = ['negate', 'subtitle'];
 const blindAmtOf = (amt, kind, id) => { const v = (((amt || {}).by || {})[kind] || {})[id]; return v !== undefined ? v : amt && amt[kind] !== undefined ? amt[kind] : 1; };      // 反色掺一半就是一张灰，字幕要么有要么没有：这两样不分浓淡
 // 读的字里最小的有多大（按 1080 宽算）：磨砂看它收着点
 const blindSmall = B => Math.min(999, ...B.layers.filter(l => l.role === 'body' || l.body).flatMap(l => l.ops.filter(o => o.k !== 'r' && o.s).map(o => o.cell ? Math.min(...o.cell) : o.s))) / B.u;
+// 读的字（带着原文下标的）里最小的：不管它算正文还是算主角
+const blindTiny = B => Math.min(999, ...B.layers.filter(l => l.role !== 'deco' && l.role !== 'meta' && !l.twin).flatMap(l => l.ops.filter(o => o.at !== undefined && o.s).map(o => o.cell ? Math.min(...o.cell) : o.s))) / B.u;
 // 只问这颗种子的气氛，不排版（重掷的时候先看一眼，一样就不必排）
 function blindAir(st, bl){
   const own = bl.own || {}, sd = blindSeeds(bl), r = k => bRng(sd[k]).rnd;
@@ -5038,7 +5260,8 @@ function blindAir(st, bl){
 
 function renderBlind(canvas, st, plan, idx){
   const { blind, W, H } = plan;
-  if (idx > 0) return renderPage(canvas, blind.innerSt, blind.inner, idx - 1);
+  MASK_NOW = { style: maskStyleOf(st), ground: blind.pal.g };
+  if (idx > 0) return renderPage(canvas, { ...blind.innerSt, maskStyle: st.maskStyle }, blind.inner, idx - 1);
   const { B, pal, sd } = blind, ctx = canvas.getContext('2d'), cache = new Map(), amt = (st.blind || {}).amt || {};
   if (canvas.width !== W * DPR || canvas.height !== H * DPR){ canvas.width = W * DPR; canvas.height = H * DPR; }      // 尺寸没变就别重新要一块
   else if (ctx.reset) ctx.reset();      // 连上一张留下的笔（平滑、线帽、字距）一起清，不然同一张重画两遍会差一点点
@@ -5046,7 +5269,7 @@ function renderBlind(canvas, st, plan, idx){
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   if (!st.noGround) blindGround(ctx, W, H, pal, st, 0, blind.look, sd);
   B.bare = !!st.noGround;
-  const env = salt => ({ ...bRng(bSub(sd.fx, salt)), u: B.u, W, H, pal, dark: B.dark, heroRect: B.heroRect, bodyRect: (B.layers.find(l => l.role === 'body' && !l.twin) || {}).rect, hit: B.hit });
+  const env = salt => ({ ...bRng(bSub(sd.fx, salt)), u: B.u, W, H, pal, dark: B.dark, v3: !!B.v3, heroRect: B.heroRect, bodyRect: (B.layers.find(l => l.role === 'body' && !l.twin) || {}).rect, hit: B.hit });
   for (const it of B.items) blindDrawItem(ctx, it, B, 'back');
 
   const rank = { back: 0, deco: 1, hero: 2, body: 3, meta: 4 };
@@ -5091,7 +5314,7 @@ function renderBlind(canvas, st, plan, idx){
   B.post.filter(p => !B.bare || ['gauss', 'defocus', 'swirl', 'matte', 'reeded'].includes(p)).forEach(p => {
     const k = B_POST_WHOLE.includes(p) ? 1 : blindAmtOf(amt, 'post', p); if (k <= 0) return;
     const was = k < 1 && p !== 'matte' ? bCopy(canvas) : null;
-    BLIND_POST[p](canvas, { ...env(700 + B_POST_ORDER.indexOf(p)), full: B.layers.some(l => l.role === 'hero' && l.read), fonts: B.fonts, subtitle: B.hero ? B.hero.t : '', k, small: blindSmall(B) });
+    BLIND_POST[p](canvas, { ...env(700 + B_POST_ORDER.indexOf(p)), full: B.layers.some(l => l.role === 'hero' && l.read), fonts: B.fonts, subtitle: B.hero ? B.hero.t : '', k, small: blindSmall(B), tiny: blindTiny(B) });
     if (was){ const q = bLerp(canvas, was, k), y = canvas.getContext('2d'); y.setTransform(1, 0, 0, 1, 0, 0); y.globalAlpha = 1; y.globalCompositeOperation = 'copy'; y.drawImage(q, 0, 0); y.globalCompositeOperation = 'source-over'; bFree(q); bFree(was); }
   });
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.textAlign = 'start'; ctx.textBaseline = 'top';
@@ -5307,10 +5530,12 @@ Object.assign(BLIND_POST, {
   deboss(cv, E){
     const m = bInkMask(cv, E), d = Math.max(1, Math.round(1.7 * E.u * DPR * .5)), cut = (dx, dy) => { const c = bDup(m), x = c.getContext('2d'); x.globalCompositeOperation = 'destination-out'; x.drawImage(m, dx, dy); x.globalCompositeOperation = 'source-over'; return c; };
     const fill = bPaint(bDup(m), bToHex(E.pal.g)), shade = bBlur(bPaint(cut(d, d), '#000000'), bPx(1.2)), lit = bBlur(bPaint(cut(-d, -d), '#ffffff'), bPx(1.2));
+    // v3：纸上有小字的时候，墨多留一点、压痕的影子重一点 —— 压印是「不上墨」，不是「读不出来」
+    const fine = E.v3 && Math.min(E.small, E.tiny || 999) < 72;
     bFull(cv, (x, W, H) => {
       x.imageSmoothingQuality = 'high';
-      x.globalAlpha = E.dark ? .8 : .84; x.drawImage(fill, 0, 0, W, H);
-      x.globalCompositeOperation = 'multiply'; x.globalAlpha = E.dark ? .75 : .5; x.drawImage(shade, 0, 0, W, H);
+      x.globalAlpha = fine ? (E.dark ? .62 : .66) : E.dark ? .8 : .84; x.drawImage(fill, 0, 0, W, H);
+      x.globalCompositeOperation = 'multiply'; x.globalAlpha = fine ? (E.dark ? .85 : .66) : E.dark ? .75 : .5; x.drawImage(shade, 0, 0, W, H);
       x.globalCompositeOperation = 'screen'; x.globalAlpha = E.dark ? .22 : .75; x.drawImage(lit, 0, 0, W, H);
     });
     bFree(shade); bFree(lit);
@@ -5407,6 +5632,15 @@ const bSmall = (B, l, t, x, y, s, c, align = 'left') => { const len = bMeasure(B
 const bRule = (l, x, y, w, h, c) => l.ops.push({ k: 'r', x, y, w, h, c });
 const bFrame = (l, x, y, w, h, t, c) => { bRule(l, x, y, w, t, c); bRule(l, x, y + h - t, w, t, c); bRule(l, x, y, t, h, c); bRule(l, x + w - t, y, t, h, c); };
 const bAccent = pal => contrast(hex2rgb(pal.a), hex2rgb(pal.g)) >= 3 ? pal.a : pal.i;
+// v3：字少的时候，一块字顶在纸的上沿、底下空着大半张 —— 那是剩下来的白。把整块往下放到视觉重心上
+// （上边的白 : 下边的白 ≈ 4 : 6），白就成了留出来的。只挪这种方案自己摆的东西（题头出处这时候还没摆）。
+function bSettle(B){
+  if (!B.v3) return;
+  const rs = B.layers.filter(l => !l.bleed).flatMap(l => l.ops.map(op => blindOpRect(B, op))).filter(Boolean); if (!rs.length) return;
+  const y0 = Math.min(...rs.map(r => r.y)), y1 = Math.max(...rs.map(r => r.y + r.h)), free = B.A.h - (y1 - y0), dy = B.A.y + free * .4 - y0;
+  if (free < B.A.h * .3 || dy < 12) return;
+  for (const l of B.layers) if (!l.bleed) for (const op of l.ops) op.y += dy;
+}
 const B_CN_NUM = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二'];
 const B_ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
 
@@ -5415,7 +5649,7 @@ const BLIND_PAGE = [
     // 书页：像从一本书里撕下来的那一页。书眉、页码在外侧，订口那边一道很淡的影子；有时候是一章的开头
     // 就一句话的：是一章的开头，章号底下只有这一行，四周全是白
     const { R, P, I, pal, A, maybe, u, W, H } = B, d = B.layer('deco'), soft = bMix(pal.g, pal.i, .62), ms = 15 * u, right = maybe(.5);
-    const inner = A.w * R(.05, .09), outer = A.w * R(.01, .03), bx = right ? A.x + inner : A.x + outer, bw = A.w - inner - outer, chapter = B.solo || (B.N <= 180 && maybe(.42));
+    const inner = A.w * R(.05, .09), outer = A.w * R(.01, .03), bx = right ? A.x + inner : A.x + outer, bw = A.w - inner - outer, chapter = B.solo || (B.N <= 180 && maybe(B.v3 && B.N <= 24 ? 1 : B.v3 && B.N <= 60 ? .85 : .42));      // v3：字少的多半当章首排 —— 上头有章号压着，底下的白才是留出来的，不是剩下来的
     let top = A.y;
     if (chapter){
       // 章首：上头空三分之一，一个章号
@@ -5430,7 +5664,7 @@ const BLIND_PAGE = [
     }
     const foot = ms * 3.6;
     if (B.solo){
-      const us = B.hero.units, z = Math.min(36 * B.u, bw * .94 / B.emOf(us, 'body')); if (z < 18) return false;
+      const us = B.hero.units, z = Math.min((B.v3 ? 62 : 36) * B.u, bw * (B.v3 ? .8 : .94) / B.emOf(us, 'body')); if (z < 18) return false;      // v3：章首这一行是这张纸上唯一的字，给它章首该有的大小
       B.row(B.layer('hero', { read: true, quiet: true, gentle: true }), us, bx, top + z, z, { f: 'body', align: 'left', c: pal.i });
     } else if (!B.body(bx, top, bw, A.y + A.h - foot - top, { max: chapter ? 32 : 30, min: 19, va: 'top' })) return false;
     // 页码
@@ -5456,6 +5690,7 @@ const BLIND_PAGE = [
     const ind = 46 * u, by = ry + 34 * u, got = B.body(A.x + ind, by, A.w - ind, A.y + A.h - by, { max: 32, min: 20, va: 'top' });
     if (!got) return false;
     B.glyph(d, '①', A.x + ind / 2 - 4 * u, got.y + got.s * .58, got.s * .82, { c: acc });
+    bSettle(B);
     return true;
   } },
 
@@ -5484,6 +5719,7 @@ const BLIND_PAGE = [
     B.glyph(d, P(['※', '△', '○']), nx + z * .4, ny - z * .1, z * .8, { c: acc });
     ny += z * 1.2;
     rows.forEach(r => { B.row(d, r, nx, ny, z, { f: 'body', align: 'left', c: acc, r: tilt }); ny += z * 1.45; });
+    bSettle(B);
     return true;
   } },
 
@@ -5498,8 +5734,8 @@ const BLIND_PAGE = [
     for (let p = 6 * u; p < sh - 4 * u; p += 9 * u){ bRule(d, sx - 5 * u, sy + p, 2 * u, 4 * u, ink); bRule(d, sx + sw + 3 * u, sy + p, 2 * u, 4 * u, ink); }
     // 笔画太少的字（一、十、人…）放在邮票里像一道线；英文取最长那个词的首字母
     const thin = '一二三十人入八几了儿乙丁七大小上下口卜厂',
-          chars = B.core.filter(q => !q.latin && !q.punct && !B_STOP.has(q.t) && !thin.includes(q.t)),
-          wch = B.word && !/[ -~]/.test(B.word.t) ? [...B.word.t].find(c => !thin.includes(c)) : null,
+          chars = B.core.filter(q => !q.latin && !q.punct && !B_STOP.has(q.t) && !thin.includes(q.t) && q.t !== MASK_CH),
+          wch = B.word && !/[ -~]/.test(B.word.t) ? [...B.word.t].find(c => !thin.includes(c) && c !== MASK_CH && !(B.v3 && B_STOP.has(c))) : null,
           words = B.core.filter(q => q.latin && /^[A-Za-z]{3,}$/.test(q.t)).sort((a, b) => b.t.length - a.t.length),
           ch = wch || (chars.length ? P(chars).t : words.length ? words[0].t[0].toUpperCase() : null);
     if (ch) B.glyph(d, ch, sx + sw / 2, sy + sh * .5, Math.min(sw, sh) * .56, { c: acc, a: .9 });
@@ -5567,6 +5803,7 @@ const STUDIO_I18N = {
 
     // ── 通用小件（开关 / 字重 / 对齐 / 排向）──────────────────────
     'weight.regular': '常', 'weight.medium': '中', 'weight.bold': '粗',
+    'size.auto': '自动', 'size.autoTip': '字少的时候自动放大。拖一下滑杆，这一回就按你的来',
     'align.left': '左', 'align.center': '中', 'align.right': '右',
     'dir.horizontal': '横排', 'dir.vertical': '竖排',
     'tip.renameDelete': '双击改名 · 右键删掉',
@@ -5677,7 +5914,13 @@ const STUDIO_I18N = {
     'bs.torn': '撕纸', 'bs.brush': '干刷', 'bs.snow': '积雪', 'bs.invert': '反色圆', 'bs.band': '反色条',
     'bs.frost': '毛玻璃', 'bs.reed': '长虹玻璃', 'bs.mosaic': '马赛克', 'bs.blurp': '模糊', 'bs.lens': '水珠',
     // ── 选中即改 ─────────────────────────────────────────────────
-    'pick.hint': '选中几个字，可以单独改它的字号、颜色、字体。',
+    'pick.hint': '选中几个字，可以单独改它的字号、颜色、字体，也可以打码。',
+    'pick.tabStyle': '改样式', 'pick.tabMask': '打码',
+    'pick.mask': '盖住这一处', 'pick.maskAll': '全文都盖', 'pick.maskNote': '「全文都盖」会记住这几个字：正文、标题、出处里出现几次盖几次，下回打开还在盖。在下面「打码」里能看见、能取消。',
+    'mask.title': '打码', 'mask.none': '没有在盖', 'mask.sumNames': '盖着 {n} 个名字', 'mask.sumOff': '记着 {n} 个名字，这一张先不盖', 'mask.sumSpots': '{n} 处选中的', 'mask.sumJoin': '、',
+    'mask.in': '名字：出现几次盖几次', 'mask.add': '加', 'mask.off': '这一张先不盖名字', 'mask.note': '打了码的字不会画到图上：存出去的图里没有它，不是画出来再盖住。',
+    'mask.drop': '点一下，不再盖它',
+    'mask.bar': '墨条', 'mask.scribble': '涂抹', 'mask.tape': '纸条', 'mask.fog': '雾', 'mask.mosaic': '马赛克', 'mask.box': '□□', 'mask.cross': '××',
     'pick.hintSome': '有 {n} 处单独改过。再选中它就能接着改。',
     'pick.reset': '全部恢复',
     'pick.alpha': '浓淡',
@@ -5844,6 +6087,7 @@ const STUDIO_I18N = {
     'act.store': 'Save',
 
     // ── 通用小件（开关 / 字重 / 对齐 / 排向）──────────────────────
+    'size.auto': 'Auto', 'size.autoTip': 'Short text is set larger on its own. Drag the slider and this one follows you',
     'weight.regular': 'Regular', 'weight.medium': 'Medium', 'weight.bold': 'Bold',
     'align.left': 'Left', 'align.center': 'Center', 'align.right': 'Right',
     'dir.horizontal': 'Horizontal', 'dir.vertical': 'Vertical',
@@ -5955,7 +6199,13 @@ const STUDIO_I18N = {
     'bs.torn': 'torn paper', 'bs.brush': 'dry brush', 'bs.snow': 'settled snow', 'bs.invert': 'inverse disc', 'bs.band': 'inverse band',
     'bs.frost': 'frosted glass', 'bs.reed': 'reeded glass', 'bs.mosaic': 'mosaic', 'bs.blurp': 'blur', 'bs.lens': 'water bead',
     // ── pick: style just the selected characters ─────────────────
-    'pick.hint': 'Select some characters to change just their size, colour or font.',
+    'pick.hint': 'Select some characters to change just their size, colour or font — or redact them.',
+    'pick.tabStyle': 'Style', 'pick.tabMask': 'Redact',
+    'pick.mask': 'Hide this one', 'pick.maskAll': 'Hide everywhere', 'pick.maskNote': '“Hide everywhere” remembers these characters: wherever they appear in the text, title or source they stay hidden, next time too. See and undo it under Redaction below.',
+    'mask.title': 'Redaction', 'mask.none': 'Nothing hidden', 'mask.sumNames': '{n} name(s) hidden', 'mask.sumOff': '{n} name(s) kept, shown on this one', 'mask.sumSpots': '{n} selection(s)', 'mask.sumJoin': ', ',
+    'mask.in': 'A name: hidden wherever it appears', 'mask.add': 'Add', 'mask.off': 'Show names on this one', 'mask.note': 'Redacted characters are never drawn: the saved image does not contain them, they are not painted and then covered.',
+    'mask.drop': 'Tap to stop hiding it',
+    'mask.bar': 'Ink bar', 'mask.scribble': 'Scribble', 'mask.tape': 'Paper strip', 'mask.fog': 'Fog', 'mask.mosaic': 'Mosaic', 'mask.box': '□□', 'mask.cross': '××',
     'pick.hintSome': '{n} passage(s) styled separately. Select one to keep editing it.',
     'pick.reset': 'Reset all',
     'pick.alpha': 'Alpha',
@@ -6148,14 +6398,45 @@ const PICK_CSS = `
 .ta .bk{position:absolute;left:0;top:0;bottom:0;overflow:hidden;border:1px solid transparent;pointer-events:none}
 .ta .bk div{padding:8px;color:transparent}
 .ta .bk .x{background:rgba(214,158,72,.34)}
+.ta .bk .m{background:rgba(128,128,128,.55);border-radius:2px}
+.ta .bk .m.x{background:rgba(170,140,100,.7)}
+.mk [hidden],.pkbox [hidden]{display:none}
+.mk{margin-top:8px;border:1px solid var(--line);border-radius:5px;font-size:11px;color:var(--dim)}
+.mkh{display:flex;width:100%;align-items:center;gap:8px;border:0;background:transparent;color:var(--fg);font-size:12px;padding:8px 9px;cursor:pointer;text-align:left}
+.mkh i{flex:1;min-width:0;font-style:normal;font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mkh b{font-weight:400;color:var(--dim);transition:transform .15s}
+.mkh[aria-expanded=true] b{transform:rotate(90deg)}
+.mkb{padding:2px 9px 10px}
+.mkr{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.mkr + .mkr,.mkb > * + *{margin-top:8px}
+.mkr input[type=text]{flex:1;min-width:0;border:1px solid var(--line);border-radius:4px;padding:6px 8px;font:12px inherit;color:var(--fg);background:var(--field)}
+.mkr button{border:1px solid var(--line);background:var(--btn);color:var(--fg);border-radius:3px;font-size:11px;padding:5px 9px;cursor:pointer}
+.mkr button:disabled{opacity:.4;cursor:default}
+.mkr button[aria-pressed=true]{background:var(--on-bg);color:var(--on-fg);border-color:var(--on-bg)}
+.mkr button.mkname::after{content:' ×';opacity:.55}
+.mks{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.mks button{display:flex;flex-direction:column;align-items:center;gap:3px;border:1px solid var(--line);background:var(--btn);color:var(--dim);border-radius:4px;font-size:10px;padding:5px 2px 4px;cursor:pointer;min-width:0}
+.mks canvas{width:100%;max-width:64px;height:auto;display:block}
+.mks button[aria-pressed=true]{outline:2px solid var(--on-bg);outline-offset:1px;color:var(--fg)}
+.mkn{margin:0;line-height:1.5}
+.pkend{display:flex;justify-content:flex-end;margin-top:9px}
+/* 🔒 选区正下方那一段不放能点的东西。手机上选中文字，系统要在那儿放两个把手（安卓的水滴往下挂三四十像素），
+   有时候「拷贝 | 全选」那一条也弹在下面 —— 跟「摘」被它盖住是同一回事。
+   所以小条的头一行只是一句「只改「…」」（盖住了也不耽误事），能点的页签从第二行起。 */
+.pktabs{display:flex;margin-bottom:9px;border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.pktabs button{flex:1 1 0;border:0;background:var(--btn);color:var(--dim);font-size:12px;padding:6px 8px;cursor:pointer}
+.pktabs button + button{border-left:1px solid var(--line)}
+.pktabs button[aria-pressed=true]{background:var(--on-bg);color:var(--on-fg)}
+@media (pointer: coarse){ .pick{margin-top:10px} .pkh{min-height:30px} .pktabs button{padding:11px 8px} }
 .pick[hidden],.pick [hidden],.pkhint[hidden],.pkhint [hidden]{display:none}
 .pick{margin-top:6px}
 .pkbox{border:1px solid var(--on-bg);border-radius:5px;padding:9px;background:var(--field)}
 .pkh{display:flex;align-items:center;gap:8px;margin-bottom:7px;font-size:11px;color:var(--dim)}
 .pkh b{flex:1;min-width:0;font-weight:400;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pkh button,.pkf{border:1px solid var(--line);background:var(--btn);color:var(--fg);border-radius:3px;
+.pkh button,.pkf,.pkend button{border:1px solid var(--line);background:var(--btn);color:var(--fg);border-radius:3px;
      font-size:11px;padding:3px 8px;cursor:pointer;flex:0 0 auto}
-.pkh button:disabled{opacity:.4;cursor:default}
+.pkh button:disabled,.pkend button:disabled{opacity:.4;cursor:default}
+.pkh button[aria-pressed=true]{background:var(--on-bg);color:var(--on-fg);border-color:var(--on-bg)}
 .pkinks{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:9px}
 .pkinks button{width:20px;height:20px;border-radius:50%;border:1px solid rgba(128,128,128,.4);padding:0;cursor:pointer}
 .pkinks button.same{width:auto;height:22px;border-radius:3px;border-color:var(--line);background:var(--btn);
@@ -6172,16 +6453,40 @@ const PICK_CSS = `
   .pkinks button{width:28px;height:28px}
   .pkinks button.same{height:30px;padding:0 10px}
   .pkinks input{width:36px;height:30px}
-  .pkh button{padding:8px 11px}
+  .pkh button,.pkend button{padding:8px 11px}
   .pkf{padding:11px 9px}
+  .mkr button{padding:8px 11px}
+  .mkr input[type=text]{padding:9px 8px;font-size:14px}
+  .mkh{padding:11px 9px}
 }
 `;
+
+// 打码那一小块：常驻在内容框下面，平时收着，只露一句「盖着几个名字」。
+// 它跟「选中改样式」不是一类东西 —— 名字是记住的、会自己生效的设置，所以得一直看得见正在盖谁；
+// 也得能不选字就加一个名字。样子用小图挑：「纸条」「雾」不看一眼不知道长什么样。
+const maskHtml = () => `
+  <div class="mk" id="mk">
+    <button class="mkh" id="mkHead" aria-expanded="false"><span>${t('mask.title')}</span><i id="mkSum"></i><b>›</b></button>
+    <div class="mkb" id="mkBody" hidden>
+      <div class="mkr"><input type="text" id="mkIn" maxlength="24" placeholder="${t('mask.in')}"><button id="mkAdd">${t('mask.add')}</button></div>
+      <div class="mkr" id="mkNames"></div>
+      <div class="mkr" id="mkOffRow"><button id="mkOff">${t('mask.off')}</button></div>
+      <div class="mks" id="mkStyle">${MASK_STYLES.map(v => `<button data-v="${v}"><canvas width="128" height="52"></canvas><span>${t('mask.' + v)}</span></button>`).join('')}</div>
+      <p class="mkn">${t('mask.note')}</p>
+    </div>
+  </div>`;
 
 // 面板 HTML 里的那一块（摆在内容框下面；选中的是标题时会挪到标题框下面）
 const pickHtml = () => `
   <div class="pick" id="pick" hidden>
     <div class="pkbox">
-      <div class="pkh"><b id="pkWhat"></b><button id="pkClear">${t('pick.clear')}</button></div>
+      <div class="pkh"><b id="pkWhat"></b></div>
+      <div class="pktabs" id="pkTab"><button data-v="style">${t('pick.tabStyle')}</button><button data-v="mask">${t('pick.tabMask')}</button></div>
+      <div id="pkPaneMask" hidden>
+        <div class="mkr"><button id="pkMask">${t('pick.mask')}</button><button id="pkMaskAll">${t('pick.maskAll')}</button></div>
+        <p class="mkn" style="margin-top:8px;font-size:11px;color:var(--dim)">${t('pick.maskNote')}</p>
+      </div>
+      <div id="pkPaneStyle">
       <div class="fs">
         <input type="range" id="pkS" min="20" max="140" step="1">
         <input type="number" id="pkSn" min="12" max="300" step="1">
@@ -6192,6 +6497,8 @@ const pickHtml = () => `
       <div class="pkinks" id="pkInk"></div>
       <button class="pkf" id="pkF"><span></span><i></i></button>
       <div class="flist" id="pkFl" hidden></div>
+      <div class="pkend"><button id="pkClear">${t('pick.clear')}</button></div>
+      </div>
     </div>
     <div class="sub" id="pkRest"></div>
   </div>`;
@@ -6199,7 +6506,7 @@ const pickHtml = () => `
 // deps: { mask, st, draw, alive, fillFonts }
 //   fillFonts(box, firstLabel, withSys) —— 列出能用的字，跟「标题字体」那一列是同一份
 // 返回 { edited(which), refresh(), drop(), dispose() }
-function mountPick({ mask, st, draw, alive, fillFonts }){
+function mountPick({ mask, st, draw, alive, fillFonts, reveal }){
   const q = s => mask.querySelector(s);
   const bar = q('#pick'), fl = q('#pkFl'), ta = q('#t'), bk = q('.ta .bk'), bkIn = q('.ta .bk div');
   const FIELDS = {
@@ -6217,16 +6524,19 @@ function mountPick({ mask, st, draw, alive, fillFonts }){
   const paintBack = () => {
     const text = ta.value, n = text.length;
     const marks = spansToMarks(st.spans, n);
+    const hid = maskBits(text, st.spans, maskNamesOf(st));      // 打了码的字（选中打的 + 名字带出来的）：框里垫一块灰
     const on = cur && cur.f === FIELDS.body ? cur : null;
     const picked = i => !!on && i >= on.a && i < on.b;
     bkIn.textContent = '';
     for (let i = 0; i < n;){
       let j = i + 1;
-      while (j < n && sameMark(marks[i], marks[j]) && picked(i) === picked(j)) j++;
+      while (j < n && sameMark(marks[i], marks[j]) && picked(i) === picked(j) && hid[i] === hid[j]) j++;
       const seg = document.createElement('span');
       seg.textContent = text.slice(i, j);
-      if (marks[i]) seg.style.boxShadow = `inset 0 -2px 0 ${marks[i].ink ? inkOf(marks[i].ink) : 'rgba(199,113,12,.86)'}`;
-      if (picked(i)) seg.className = 'x';
+      const styled = marks[i] && Object.keys(marks[i]).some(k => k !== 'mask');
+      if (styled) seg.style.boxShadow = `inset 0 -2px 0 ${marks[i].ink ? inkOf(marks[i].ink) : 'rgba(199,113,12,.86)'}`;
+      if (hid[i]) seg.className = 'm';
+      if (picked(i)) seg.className = hid[i] ? 'm x' : 'x';
       bkIn.append(seg);
       i = j;
     }
@@ -6308,7 +6618,50 @@ function mountPick({ mask, st, draw, alive, fillFonts }){
   q('#pkSn').onchange = e => { if (e.target.value !== '') setSize(e.target.value); refresh(); };
   q('#pkA').oninput = e => put({ alpha: +e.target.value >= 100 ? null : +e.target.value / 100 });
   q('#pkW').onclick = e => { const b = e.target.closest('button'); if (b) put({ weight: +b.dataset.v }); };
-  q('#pkClear').onclick = () => put({ size: null, font: null, ink: null, weight: null, alpha: null });
+  q('#pkClear').onclick = () => put({ size: null, font: null, ink: null, weight: null, alpha: null, mask: null });
+  // ── 打码 ───────────────────────────────────────────────────────
+  // 「打码」只盖选中的这一处；「全文都打」把这几个字记成一个名字：正文、标题、出处里出现几次盖几次，下回打开还记得。
+  const pickedWord = () => { if (!cur) return ''; const w = cur.f.el.value.slice(cur.a, cur.b).trim(); return w && w.length <= 24 && !/\n/.test(w) ? w : ''; };
+  // 记住的名字（不管这一张盖不盖）。「这一张先不盖名字」只是这一回的事，不记进存储
+  const rawNames = () => (Array.isArray(st.maskNames) ? st.maskNames : []).map(n => String(n || '').trim()).filter(Boolean);
+  const setNames = list => { st.maskNames = list; setCfg('maskNames', list); refresh(); draw(); };
+  const addName = w => { w = String(w || '').trim(); if (!w || w.length > 24 || /\n/.test(w) || rawNames().includes(w)) return false; st.maskNamesOff = false; setNames(rawNames().concat([w])); return true; };
+  q('#pkMask').onclick = () => put({ mask: now.mask && !now.mixed.mask ? null : 1 });
+  q('#pkMaskAll').onclick = () => addName(pickedWord());
+  q('#mkNames').onclick = e => { const b = e.target.closest('button'); if (b) setNames(rawNames().filter(n => n !== b.dataset.n)); };
+  q('#mkAdd').onclick = () => { if (addName(q('#mkIn').value)) q('#mkIn').value = ''; };
+  q('#mkIn').addEventListener('keydown', e => { if (e.key === 'Enter'){ e.preventDefault(); q('#mkAdd').onclick(); } });
+  q('#mkOff').onclick = () => { st.maskNamesOff = !st.maskNamesOff; refresh(); draw(); };
+  q('#mkStyle').onclick = e => { const b = e.target.closest('button'); if (!b) return; st.maskStyle = b.dataset.v; setCfg('maskStyle', b.dataset.v); refresh(); draw(); };
+  let mkOpen = !!cfg('maskOpen');
+  q('#mkHead').onclick = () => { mkOpen = !mkOpen; setCfg('maskOpen', mkOpen); refresh(); };
+  // 小条的两页：改样式 ／ 打码。停在上回用的那一页
+  let tab = cfg('pickTab') === 'mask' ? 'mask' : 'style';
+  q('#pkTab').onclick = e => { const b = e.target.closest('button'); if (!b) return; tab = b.dataset.v; setCfg('pickTab', tab); fl.hidden = true; refresh(); };
+  // 七种码的小样：用面板自己的墨色，照真的画法画三个字那么长的一截
+  let thumbStamp = '';
+  const paintThumbs = () => {
+    const cs = getComputedStyle(q('#mk')), fg = (cs.getPropertyValue('--fg') || '#222').trim(), bg = (cs.getPropertyValue('--btn') || '#fff').trim(), stamp = fg + bg;
+    if (stamp === thumbStamp) return; thumbStamp = stamp;
+    const keep = MASK_NOW;
+    q('#mkStyle').querySelectorAll('button').forEach(b => {
+      const cv = b.querySelector('canvas'), x = cv.getContext('2d'); x.clearRect(0, 0, cv.width, cv.height);
+      MASK_NOW = { style: b.dataset.v, ground: bg }; drawMask(x, 16, 9, 96, 32, 3, fg, false);
+    });
+    MASK_NOW = keep;
+  };
+  const paintMask = () => {
+    const names = rawNames(), off = !!st.maskNamesOff, spots = [...(st.spans || []), ...(st.titleSpans || [])].filter(sp => sp && sp.mask).length;
+    const sum = [names.length ? (off ? t('mask.sumOff', { n: names.length }) : t('mask.sumNames', { n: names.length })) : '', spots ? t('mask.sumSpots', { n: spots }) : ''].filter(Boolean);
+    q('#mkSum').textContent = sum.length ? sum.join(t('mask.sumJoin')) : t('mask.none');
+    q('#mkHead').setAttribute('aria-expanded', mkOpen); q('#mkBody').hidden = !mkOpen;
+    if (!mkOpen) return;
+    paintThumbs();
+    q('#mkStyle').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === maskStyleOf(st)));
+    const box = q('#mkNames'); box.textContent = ''; box.hidden = !names.length;
+    for (const n of names){ const b = document.createElement('button'); b.className = 'mkname'; b.dataset.n = n; b.textContent = n; b.title = t('mask.drop'); box.append(b); }
+    q('#mkOffRow').hidden = !names.length; q('#mkOff').setAttribute('aria-pressed', off);
+  };
   q('#pkInk').onclick = e => {
     const b = e.target.closest('button'); if (b) put({ ink: b.dataset.v || null });
   };
@@ -6349,21 +6702,28 @@ function mountPick({ mask, st, draw, alive, fillFonts }){
   let inkStamp = '';
   function refresh(){
     if (!alive()) return;
-    paintBack();
+    paintBack(); paintMask();
     const n = [...spansOf('body'), ...spansOf('title')].length;
     q('#pkHint').firstChild.textContent = n ? t('pick.hintSome', { n }) : t('pick.hint');
     q('#pkReset').hidden = !n;
+    const fresh = bar.hidden && !!cur;
     bar.hidden = !cur; q('#pkHint').hidden = !!cur;
     if (!cur){ fl.hidden = true; return; }
 
     const { f, a, b } = cur, text = f.el.value;
     if (bar.previousElementSibling !== f.after()) f.after().after(bar);
+    // 小条刚冒出来：键盘开着的时候侧栏只剩两三百像素高，它多半在底下看不见 —— 把头上那一截（那句话、页签、头一排按钮）滚出来
+    if (fresh && reveal) setTimeout(() => { if (cur) reveal(bar, 10, 150); }, 60);
     now = spanCommon(st[f.spans], text.length, a, b);
     const what = text.slice(a, b).replace(/\s+/g, ' ');
     q('#pkWhat').textContent = t('pick.what', { text: what });
     q('#pkWhat').title = what;
     q('#pkRest').textContent = t(f.rest);
     q('#pkClear').disabled = !now.any;
+    q('#pkMask').setAttribute('aria-pressed', !!now.mask && !now.mixed.mask);
+    q('#pkMaskAll').disabled = !pickedWord() || rawNames().includes(pickedWord());
+    q('#pkTab').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x.dataset.v === tab));
+    q('#pkPaneStyle').hidden = tab !== 'style'; q('#pkPaneMask').hidden = tab !== 'mask';
 
     const size = now.mixed.size ? null : (now.size || f.size());
     q('#pkS').value = Math.max(20, Math.min(140, size || f.size()));
@@ -6509,7 +6869,7 @@ function mountBlind({ resume, mask, st, draw, repaint, sync, alive, tip, keep, k
     if (!(q('#t').value.trim() || q('#ti').value.trim())){ tip(t('blind.empty')); return; }
     // 连着两次同一种方案就没意思了，多掷几颗挑一颗不一样的
     // 每拆一个都是全新的：上一个盒子里换的纸、挑的字，留在上一个盒子里
-    const amt = cfg('blindAmt'), base = { v: 2, ...(amt ? { amt } : {}) }, mk = () => ({ ...base, seed: blindSeed() });
+    const amt = cfg('blindAmt'), base = { v: 3, ...(amt ? { amt } : {}) }, mk = () => ({ ...base, seed: blindSeed() });
     undress();
     // 先看一眼气氛，跟上一张一样就不必排；方案要排完才知道，最多多排两回。排好的那张直接拿去画
     let bl = mk(), got = null;
@@ -6651,7 +7011,7 @@ function mountBlind({ resume, mask, st, draw, repaint, sync, alive, tip, keep, k
   const buildPals = src => { const r = q('#bPals'); r.textContent = ''; for (const p of B_PALETTES.filter(p => p.src === src)){ const b = chip(r, p.id, ''); b.title = p.name; for (const k of ['g', 'i', 'a', 'b']){ const i = document.createElement('i'); i.style.background = p[k]; if (k === 'g') i.style.flex = '2'; b.append(i); } } mark('#bPalG', src); if (plan && plan.blind) press('#bPals', v => v === plan.blind.pal.id); };
   tabsOf('#bPalG', ['first', 'cn', 'jp', 'intl'].map(g => [g, t('blind.pal1_' + g)]), null, g => buildPals(g));
   q('#bPals').onclick = e => { const b = e.target.closest('button'); if (b && st.blind) go({ pal: { ...B_PALETTES.find(p => p.id === b.dataset.v) } }); };
-  q('#bTune').onclick = () => { if (st.blind) go({ pal: bTune(bRng(blindSeed()).rnd) }); };
+  q('#bTune').onclick = () => { if (st.blind) go({ pal: bTune(bRng(blindSeed()).rnd, true) }); };
   mask.querySelectorAll('#bFour input').forEach(inp => inp.oninput = () => {
     if (!plan || !plan.blind) return;
     const { g, i, a, b, paper, light } = plan.blind.pal, pal = { id: 'mine', g, i, a, b, paper, light, [inp.dataset.k]: inp.value };
@@ -7379,18 +7739,33 @@ function mountFrame({ mask, resume, alive, onTab, onMode, moved }){
   // 安卓按返回收键盘，焦点还在框里，屏一长回来也就还原 —— 认焦点的话会卡在打字的样子里出不来
   const vv = window.visualViewport, touch = () => { try { return matchMedia('(pointer: coarse)').matches; } catch { return false; } };
   let base = vv ? vv.height : 0, wide = vv ? vv.width : 0, typeT = 0;
+  // 🔒 正在打字的那个框，得在看得见的地方。这是一条总规矩，管面板里现在和以后所有的输入框：
+  //    键盘的事修过好几回（面板钉住 visual viewport、打字时别的先退下），修的都是「面板塞进剩下的那块屏」，
+  //    没人管「你正在写的那个框在不在那块屏里」。浏览器自己会在点进去的那一下把框滚出来，可那时候键盘还没升完、
+  //    我们也还没重排；一重排，侧栏矮了一大截，框又到了外头。正文框和标题排在最上面，所以一直没露馅；
+  //    排在底下的（出处、日期、题头、打码的名字）全凭运气。现在：每回重排完，把它滚回来。
+  // reveal(el, pad, most)：只动面板自己那一栏的滚动，不动页面。most ＝ 高的东西只保它顶上这么多（选字小条）
+  const reveal = (el, pad = 14, most = 0) => {
+    const pb = q('#pbody'); if (!alive() || !pb || !el || !pb.contains(el)) return;
+    const a = pb.getBoundingClientRect(); if (a.height < 40) return;
+    const b = el.getBoundingClientRect(), bot = most ? Math.min(b.bottom, b.top + most) : b.bottom;
+    if (bot > a.bottom - pad) pb.scrollTop += bot - (a.bottom - pad);
+    const top = el.getBoundingClientRect().top; if (top < a.top + pad) pb.scrollTop -= a.top + pad - top;
+  };
   const typing = () => {
     clearTimeout(typeT); typeT = setTimeout(() => {
       if (!alive() || !vv) return;
       if (Math.abs(vv.width - wide) > 40){ wide = vv.width; base = vv.height; } base = Math.max(base, vv.height);
-      const el = mask.getRootNode().activeElement, on = small() && touch() && !!el && el.matches && el.matches('textarea,input[type=text],input[type=number]') && vv.height < base * .82;
+      const el = mask.getRootNode().activeElement, field = !!el && el.matches && el.matches('textarea,input[type=text],input[type=number]'), on = small() && touch() && field && vv.height < base * .82;
       mask.classList.toggle('typing', on);
+      // 重排是带过渡的（侧栏的高要走四分之一秒）：马上滚一回，走完再滚一回
+      if (field && small()){ const back = () => { if (mask.getRootNode().activeElement === el) reveal(el); }; requestAnimationFrame(back); setTimeout(back, 320); }
     }, 90);
   };
   if (vv) vv.addEventListener('resize', typing);
   q('.side').addEventListener('focusin', typing); q('.side').addEventListener('focusout', typing);
   q('.view').addEventListener('pointerdown', () => { const el = mask.getRootNode().activeElement; if (mask.classList.contains('typing') && el && el.blur) el.blur(); });
-  return { dispose(){ clearTimeout(typeT); if (vv) vv.removeEventListener('resize', typing); if (mq) try { mq.removeEventListener('change', home); } catch {} }, setMode, show, shut, pop, sheet, tab: () => tab, mode: () => mode, state: () => ({ last, sh: mask.dataset.sh }) };
+  return { dispose(){ clearTimeout(typeT); if (vv) vv.removeEventListener('resize', typing); if (mq) try { mq.removeEventListener('change', home); } catch {} }, setMode, show, shut, pop, sheet, reveal, tab: () => tab, mode: () => mode, state: () => ({ last, sh: mask.dataset.sh }) };
 }
 // ════════════════════════════════════════════════════════════════════
 //  7. 界面（关在 shadow DOM 里，免得被网站的 CSS 冲了）
@@ -7477,6 +7852,12 @@ input[type=text]:disabled{opacity:.5}
 /* min-width:0 —— 少了它，range 撑在自己 129px 的固有宽度上不肯缩，
    「滑块＋数字框＋常中粗」这一行就顶破 308px 的侧栏，底下冒出一条横向滚动条。 */
 .fs input[type=range]{flex:1;min-width:0}
+/* 正文、标题那两排：滑杆至少留 96px，挤不下就让后头的按钮折到第二行。
+   加了「自动」那颗以后，英文界面（Regular / Medium / Bold 三颗很长）在 320–375 宽的手机上滑杆被挤成了 0–21px，根本拖不了 */
+.fs.pl{flex-wrap:wrap;row-gap:6px}
+.fs.pl input[type=range]{flex:1 1 96px}
+input[type=range]{accent-color:var(--fg)}      /* 滑杆跟着面板自己的墨色走：浏览器默认那道蓝，是整块面板上唯一跳出来的颜色 */
+#fsAuto{padding:10px 8px;font-size:11px;white-space:nowrap}
 .fs input[type=number]{width:62px;border:1px solid var(--line);border-radius:4px;padding:5px 6px;
      font:13px inherit;text-align:center;color:var(--fg);background:var(--field)}
 .fs .val{width:44px;text-align:right;font-size:11px;color:var(--dim)}
@@ -7622,6 +8003,7 @@ function openPanel(text, init = {}){
     blind: null,                    // 版式盲盒：null = 普通版式
     noGround: false,                // 透明底：不铺纸，存成 PNG
     spans: [], titleSpans: [],      // 选中的字单独改过的样式（spans.js）
+    maskStyle: cfg('maskStyle'), maskNames: (cfg('maskNames') || []).slice(),      // 打码（mask.js）：样式，和全文都盖的那几个名字
     paper: cfg('paper'), font: cfg('font'), fontSize: cfg('fontSize'), ink: cfg('ink'),
     orient: cfg('orient'), pages: cfg('pages'),
     weight: cfg('weight'), latinFont: cfg('latinFont'),
@@ -7666,9 +8048,11 @@ function openPanel(text, init = {}){
           <div class="fs pl" style="margin-top:6px">
             <input type="range" id="fs" min="20" max="96" step="1">
             <input type="number" id="fsn" min="12" max="200" step="1">
+            <span class="sw"><button id="fsAuto" title="${t('size.autoTip')}">${t('size.auto')}</button></span>
             <span class="sw" id="weight">
               <button data-v="0">${t('weight.regular')}</button><button data-v="1">${t('weight.medium')}</button><button data-v="2">${t('weight.bold')}</button></span>
           </div>
+          ${maskHtml()}
           <label>${t('text.title')}</label>
           <input type="text" id="ti" placeholder="${t('text.titlePh')}">
           <div class="fs pl" style="margin-top:6px">
@@ -7815,11 +8199,38 @@ function openPanel(text, init = {}){
   const fineNeed = () => { const cv = pageCanvases[0]; return !!(cv && plan && cv.getBoundingClientRect().width * (window.devicePixelRatio || 1) > plan.W * 1.15); };
   const fineSoon = () => { clearTimeout(fineTimer); if (rough && fineNeed()) fineTimer = setTimeout(settle, 1600); };
   const settle = () => (typeof requestIdleCallback === 'function' ? requestIdleCallback(() => finish(), { timeout: 2500 }) : finish());      // 等浏览器真闲下来再补
+  // ── 字少就大一点（只管排信纸）──────────────────────────────────────
+  // 一句话用平常的字号排出来，是一小行字浮在一大张空纸中间。开着「自动」的时候，字少就往大里排：
+  // 拿真的排版去试，找最大的、不折出孤字、行数不多的那个号。字一多（或者有空行分段）就回到平常的字号。
+  // 人自己拖过滑杆、套过版式、单独改过某几个字，这一回就听人的，不再自动。存下来的版式里记的是真字号，不记「自动」。
+  let fsAuto = cfg('autoFs') !== false, fsFitted = false;
+  const fsShow = () => { q('#fs').value = Math.max(20, Math.min(96, st.fontSize)); q('#fsn').value = st.fontSize; q('#fsAuto').setAttribute('aria-pressed', fsAuto); };
+  const fitFs = () => {
+    q('#fsAuto').setAttribute('aria-pressed', fsAuto);
+    if (!fsAuto || st.blind) return;
+    const base = cfg('fontSize'), txt = (st.text || '').trim(), n = [...txt.replace(/\s/g, '')].length; let s = base;
+    if (n && n <= 64 && base < 76 && !/\n\s*\n/.test(txt) && !(st.spans || []).length){
+      const cap = n <= 14 ? 78 : n <= 30 ? 68 : n <= 48 ? 60 : 54, most = n <= 14 ? 2 : n <= 30 ? 3 : n <= 48 ? 4 : 5, hard = txt.split('\n').filter(x => x.trim()).length;
+      // 能让每一行都断在句读后头的那个号最好（一句一行），哪怕小一点；没有这样的号，就取最大的
+      let big = 0;
+      for (let z = Math.max(cap, base); z > base; z -= 2){
+        let p; try { p = planPages({ ...st, fontSize: z, blind: null }); } catch { break; }
+        const rows = (p.pages[0] || []).filter(it => !it.gap), lone = rows.length > hard && rows.some(r => [...r.text.replace(/[\s，。、；：？！…—「」『』“”‘’（）,.;:?!]/g, '')].length < 3);
+        if (!(p.pages.length === 1 && p.W === p.S.w && p.H === p.S.h && rows.length <= Math.max(most, hard) && !lone)) continue;
+        if (!big) big = z;
+        if (rows.slice(0, -1).every(r => /[，。、；：？！…—」』”’）,.;:?!]$/.test(r.text.trimEnd()))){ s = z; break; }
+      }
+      if (s === base && big) s = big;
+    }
+    fsFitted = s !== base;
+    if (st.fontSize !== s){ st.fontSize = s; fsShow(); }
+  };
   const draw = () => {
     if (!alive()) return;
     st.text = q('#t').value; st.source = q('#s').value; st.date = q('#d').value;
     st.headText = q('#hd').value; st.title = q('#ti').value;
     st.sourcePrefix = q('#sp').value;
+    fitFs();
     if (dragging){ redrawOnly(); return; }
     try {
       plan = (blindBar && blindBar.take()) || planPages(st);
@@ -8002,6 +8413,7 @@ function openPanel(text, init = {}){
   function applyPreset(p){
     for (const k of STYLE_KEYS) if (k in p.style && k !== 'blind'){ st[k] = p.style[k]; setCfg(k, st[k]); }
     st.blind = blindFor(p.style.blind || null, q('#t').value, q('#ti').value);
+    if ('fontSize' in p.style){ fsAuto = false; fsFitted = false; q('#fsAuto').setAttribute('aria-pressed', false); }      // 版式里的字号是存下来的，照它的
     q('#hd').value = st.headText; q('#sp').value = st.sourcePrefix;
     q('#fs').value = Math.max(20, Math.min(96, st.fontSize)); q('#fsn').value = st.fontSize;
     q('#ts').value = Math.max(20, Math.min(140, st.titleSize)); q('#tsn').value = st.titleSize;
@@ -8409,6 +8821,8 @@ function openPanel(text, init = {}){
   const mkSize = (key, rng, num, lo, hi, sLo, sHi) => {
     const set = v => {
       const n = Math.max(lo, Math.min(hi, Math.round(+v || DEF[key])));
+      // 自动放大着的时候动了字号：这一回听人的，但不把这个号记成平常的字号（那是给这一句话调的）
+      if (key === 'fontSize' && fsAuto){ fsAuto = false; q('#fsAuto').setAttribute('aria-pressed', false); if (fsFitted){ st[key] = n; q(rng).value = Math.max(sLo, Math.min(sHi, n)); q(num).value = n; draw(); return; } }
       st[key] = n; setCfg(key, n);
       q(rng).value = Math.max(sLo, Math.min(sHi, n)); q(num).value = n;
       draw();
@@ -8417,6 +8831,7 @@ function openPanel(text, init = {}){
     q(num).oninput = e => { if (e.target.value !== '') set(e.target.value); };
   };
   mkSize('fontSize',  '#fs',  '#fsn', 12, 200, 20,  96);
+  q('#fsAuto').onclick = () => { fsAuto = !fsAuto; setCfg('autoFs', fsAuto); if (!fsAuto){ st.fontSize = cfg('fontSize'); fsFitted = false; } fsShow(); draw(); };
   mkSize('titleSize', '#ts',  '#tsn', 12, 300, 20, 140);
   // 取色器：拖的时候就直接用上（st.ink 可以直接是个 #rrggbb，不必先存），存不存随意
   q('#ck').oninput = e => { st.ink = e.target.value; setCfg('ink', st.ink); ownIt('ink'); sync(); draw(); };
@@ -8447,7 +8862,7 @@ function openPanel(text, init = {}){
   };
   q('#il').oninput = e => { st.inkLight   = +e.target.value; setCfg('inkLight',   st.inkLight);   sync(); draw(); };
   q('#pl').oninput = e => { st.paperLight = +e.target.value; setCfg('paperLight', st.paperLight); sync(); draw(); };
-  const pick = mountPick({ mask, st, draw, alive, fillFonts });
+  const pick = mountPick({ mask, st, draw, alive, fillFonts, reveal: (el, pad, most) => frame && frame.reveal(el, pad, most) });
   q('#t').oninput  = e => { pick.edited('body', e); drawTyping(); };
   q('#ti').oninput = e => { pick.edited('title', e); drawTyping(); };
   q('#s').oninput = drawTyping; q('#d').oninput = drawTyping;
@@ -8753,5 +9168,6 @@ window.__shiju = { SHIJU_VERSION,
                    STYLE_KEYS, BUILTIN_PRESETS,
                    planBlind, blindAir, blindAmtOf, BLIND_PAGE, bInkMask, bClauses, bUnits, bWords, blindSeed, BLIND_COMPS, B_PALETTES, B_FX_ORDER, bTune, bIsQuiet, bLookOk, bLch, bIsMud, bPalW, bAnchor, bGlowColors, bHueGap, bKin,  withDPR, BLIND_LOOKS, BLIND_LONG, BLIND_STYLE, bParas, B_ART, blindAvg, BLIND_GROUND, blindFor, BLIND_FX, BLIND_POST, B_POST_ORDER, B_IMAGE_OF, B_PICTO, BLIND_ITEMS, B_SHAPES, blindNewItem, blindItemBox,
                    splitParas, richOf, paintSpans, shiftSpans, spanCommon,
+                   maskView, maskBits, drawMask, drawRich, MASK_CH, MASK_STYLES,
                    openPanel, selfCheck, trySelection, pillSpot };
 })();

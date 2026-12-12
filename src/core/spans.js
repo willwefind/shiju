@@ -8,7 +8,7 @@
 //
 // 编辑期一律摊成「逐字一格」再收回来。几千字的文章摊开也就几千格，
 // 换来的是：重叠、拆分、合并、插字、删字全都只有一种写法。
-const SPAN_KEYS = ['size', 'font', 'ink', 'weight', 'alpha'];
+const SPAN_KEYS = ['size', 'font', 'ink', 'weight', 'alpha', 'mask'];      // mask ＝ 打码（见 mask.js）：排版之前就被换成占位符，到不了下面的 richOf
 
 function spanStyle(o){
   const r = {};
@@ -17,6 +17,7 @@ function spanStyle(o){
   if (typeof o.ink  === 'string' && o.ink  && o.ink  !== 'same') r.ink  = o.ink;
   if (o.weight === 0 || o.weight === 1 || o.weight === 2) r.weight = o.weight;
   if (typeof o.alpha === 'number' && o.alpha >= 0 && o.alpha < 1) r.alpha = Math.max(.05, Math.round(o.alpha * 100) / 100);      // 1 ＝ 不淡，等于没改
+  if (o.mask) r.mask = 1;
   return Object.keys(r).length ? r : null;
 }
 const sameMark = (a, b) => a === b || (!!a && !!b && SPAN_KEYS.every(k => a[k] === b[k]));

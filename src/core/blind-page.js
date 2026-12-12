@@ -38,10 +38,12 @@ Object.assign(BLIND_POST, {
   deboss(cv, E){
     const m = bInkMask(cv, E), d = Math.max(1, Math.round(1.7 * E.u * DPR * .5)), cut = (dx, dy) => { const c = bDup(m), x = c.getContext('2d'); x.globalCompositeOperation = 'destination-out'; x.drawImage(m, dx, dy); x.globalCompositeOperation = 'source-over'; return c; };
     const fill = bPaint(bDup(m), bToHex(E.pal.g)), shade = bBlur(bPaint(cut(d, d), '#000000'), bPx(1.2)), lit = bBlur(bPaint(cut(-d, -d), '#ffffff'), bPx(1.2));
+    // v3：纸上有小字的时候，墨多留一点、压痕的影子重一点 —— 压印是「不上墨」，不是「读不出来」
+    const fine = E.v3 && Math.min(E.small, E.tiny || 999) < 72;
     bFull(cv, (x, W, H) => {
       x.imageSmoothingQuality = 'high';
-      x.globalAlpha = E.dark ? .8 : .84; x.drawImage(fill, 0, 0, W, H);
-      x.globalCompositeOperation = 'multiply'; x.globalAlpha = E.dark ? .75 : .5; x.drawImage(shade, 0, 0, W, H);
+      x.globalAlpha = fine ? (E.dark ? .62 : .66) : E.dark ? .8 : .84; x.drawImage(fill, 0, 0, W, H);
+      x.globalCompositeOperation = 'multiply'; x.globalAlpha = fine ? (E.dark ? .85 : .66) : E.dark ? .75 : .5; x.drawImage(shade, 0, 0, W, H);
       x.globalCompositeOperation = 'screen'; x.globalAlpha = E.dark ? .22 : .75; x.drawImage(lit, 0, 0, W, H);
     });
     bFree(shade); bFree(lit);
@@ -138,6 +140,15 @@ const bSmall = (B, l, t, x, y, s, c, align = 'left') => { const len = bMeasure(B
 const bRule = (l, x, y, w, h, c) => l.ops.push({ k: 'r', x, y, w, h, c });
 const bFrame = (l, x, y, w, h, t, c) => { bRule(l, x, y, w, t, c); bRule(l, x, y + h - t, w, t, c); bRule(l, x, y, t, h, c); bRule(l, x + w - t, y, t, h, c); };
 const bAccent = pal => contrast(hex2rgb(pal.a), hex2rgb(pal.g)) >= 3 ? pal.a : pal.i;
+// v3：字少的时候，一块字顶在纸的上沿、底下空着大半张 —— 那是剩下来的白。把整块往下放到视觉重心上
+// （上边的白 : 下边的白 ≈ 4 : 6），白就成了留出来的。只挪这种方案自己摆的东西（题头出处这时候还没摆）。
+function bSettle(B){
+  if (!B.v3) return;
+  const rs = B.layers.filter(l => !l.bleed).flatMap(l => l.ops.map(op => blindOpRect(B, op))).filter(Boolean); if (!rs.length) return;
+  const y0 = Math.min(...rs.map(r => r.y)), y1 = Math.max(...rs.map(r => r.y + r.h)), free = B.A.h - (y1 - y0), dy = B.A.y + free * .4 - y0;
+  if (free < B.A.h * .3 || dy < 12) return;
+  for (const l of B.layers) if (!l.bleed) for (const op of l.ops) op.y += dy;
+}
 const B_CN_NUM = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二'];
 const B_ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
 
@@ -146,7 +157,7 @@ const BLIND_PAGE = [
     // 书页：像从一本书里撕下来的那一页。书眉、页码在外侧，订口那边一道很淡的影子；有时候是一章的开头
     // 就一句话的：是一章的开头，章号底下只有这一行，四周全是白
     const { R, P, I, pal, A, maybe, u, W, H } = B, d = B.layer('deco'), soft = bMix(pal.g, pal.i, .62), ms = 15 * u, right = maybe(.5);
-    const inner = A.w * R(.05, .09), outer = A.w * R(.01, .03), bx = right ? A.x + inner : A.x + outer, bw = A.w - inner - outer, chapter = B.solo || (B.N <= 180 && maybe(.42));
+    const inner = A.w * R(.05, .09), outer = A.w * R(.01, .03), bx = right ? A.x + inner : A.x + outer, bw = A.w - inner - outer, chapter = B.solo || (B.N <= 180 && maybe(B.v3 && B.N <= 24 ? 1 : B.v3 && B.N <= 60 ? .85 : .42));      // v3：字少的多半当章首排 —— 上头有章号压着，底下的白才是留出来的，不是剩下来的
     let top = A.y;
     if (chapter){
       // 章首：上头空三分之一，一个章号
@@ -161,7 +172,7 @@ const BLIND_PAGE = [
     }
     const foot = ms * 3.6;
     if (B.solo){
-      const us = B.hero.units, z = Math.min(36 * B.u, bw * .94 / B.emOf(us, 'body')); if (z < 18) return false;
+      const us = B.hero.units, z = Math.min((B.v3 ? 62 : 36) * B.u, bw * (B.v3 ? .8 : .94) / B.emOf(us, 'body')); if (z < 18) return false;      // v3：章首这一行是这张纸上唯一的字，给它章首该有的大小
       B.row(B.layer('hero', { read: true, quiet: true, gentle: true }), us, bx, top + z, z, { f: 'body', align: 'left', c: pal.i });
     } else if (!B.body(bx, top, bw, A.y + A.h - foot - top, { max: chapter ? 32 : 30, min: 19, va: 'top' })) return false;
     // 页码
@@ -187,6 +198,7 @@ const BLIND_PAGE = [
     const ind = 46 * u, by = ry + 34 * u, got = B.body(A.x + ind, by, A.w - ind, A.y + A.h - by, { max: 32, min: 20, va: 'top' });
     if (!got) return false;
     B.glyph(d, '①', A.x + ind / 2 - 4 * u, got.y + got.s * .58, got.s * .82, { c: acc });
+    bSettle(B);
     return true;
   } },
 
@@ -215,6 +227,7 @@ const BLIND_PAGE = [
     B.glyph(d, P(['※', '△', '○']), nx + z * .4, ny - z * .1, z * .8, { c: acc });
     ny += z * 1.2;
     rows.forEach(r => { B.row(d, r, nx, ny, z, { f: 'body', align: 'left', c: acc, r: tilt }); ny += z * 1.45; });
+    bSettle(B);
     return true;
   } },
 
@@ -229,8 +242,8 @@ const BLIND_PAGE = [
     for (let p = 6 * u; p < sh - 4 * u; p += 9 * u){ bRule(d, sx - 5 * u, sy + p, 2 * u, 4 * u, ink); bRule(d, sx + sw + 3 * u, sy + p, 2 * u, 4 * u, ink); }
     // 笔画太少的字（一、十、人…）放在邮票里像一道线；英文取最长那个词的首字母
     const thin = '一二三十人入八几了儿乙丁七大小上下口卜厂',
-          chars = B.core.filter(q => !q.latin && !q.punct && !B_STOP.has(q.t) && !thin.includes(q.t)),
-          wch = B.word && !/[ -~]/.test(B.word.t) ? [...B.word.t].find(c => !thin.includes(c)) : null,
+          chars = B.core.filter(q => !q.latin && !q.punct && !B_STOP.has(q.t) && !thin.includes(q.t) && q.t !== MASK_CH),
+          wch = B.word && !/[ -~]/.test(B.word.t) ? [...B.word.t].find(c => !thin.includes(c) && c !== MASK_CH && !(B.v3 && B_STOP.has(c))) : null,
           words = B.core.filter(q => q.latin && /^[A-Za-z]{3,}$/.test(q.t)).sort((a, b) => b.t.length - a.t.length),
           ch = wch || (chars.length ? P(chars).t : words.length ? words[0].t[0].toUpperCase() : null);
     if (ch) B.glyph(d, ch, sx + sw / 2, sy + sh * .5, Math.min(sw, sh) * .56, { c: acc, a: .9 });

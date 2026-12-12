@@ -34,6 +34,7 @@ const STUDIO_I18N = {
 
     // ── 通用小件（开关 / 字重 / 对齐 / 排向）──────────────────────
     'weight.regular': '常', 'weight.medium': '中', 'weight.bold': '粗',
+    'size.auto': '自动', 'size.autoTip': '字少的时候自动放大。拖一下滑杆，这一回就按你的来',
     'align.left': '左', 'align.center': '中', 'align.right': '右',
     'dir.horizontal': '横排', 'dir.vertical': '竖排',
     'tip.renameDelete': '双击改名 · 右键删掉',
@@ -144,7 +145,13 @@ const STUDIO_I18N = {
     'bs.torn': '撕纸', 'bs.brush': '干刷', 'bs.snow': '积雪', 'bs.invert': '反色圆', 'bs.band': '反色条',
     'bs.frost': '毛玻璃', 'bs.reed': '长虹玻璃', 'bs.mosaic': '马赛克', 'bs.blurp': '模糊', 'bs.lens': '水珠',
     // ── 选中即改 ─────────────────────────────────────────────────
-    'pick.hint': '选中几个字，可以单独改它的字号、颜色、字体。',
+    'pick.hint': '选中几个字，可以单独改它的字号、颜色、字体，也可以打码。',
+    'pick.tabStyle': '改样式', 'pick.tabMask': '打码',
+    'pick.mask': '盖住这一处', 'pick.maskAll': '全文都盖', 'pick.maskNote': '「全文都盖」会记住这几个字：正文、标题、出处里出现几次盖几次，下回打开还在盖。在下面「打码」里能看见、能取消。',
+    'mask.title': '打码', 'mask.none': '没有在盖', 'mask.sumNames': '盖着 {n} 个名字', 'mask.sumOff': '记着 {n} 个名字，这一张先不盖', 'mask.sumSpots': '{n} 处选中的', 'mask.sumJoin': '、',
+    'mask.in': '名字：出现几次盖几次', 'mask.add': '加', 'mask.off': '这一张先不盖名字', 'mask.note': '打了码的字不会画到图上：存出去的图里没有它，不是画出来再盖住。',
+    'mask.drop': '点一下，不再盖它',
+    'mask.bar': '墨条', 'mask.scribble': '涂抹', 'mask.tape': '纸条', 'mask.fog': '雾', 'mask.mosaic': '马赛克', 'mask.box': '□□', 'mask.cross': '××',
     'pick.hintSome': '有 {n} 处单独改过。再选中它就能接着改。',
     'pick.reset': '全部恢复',
     'pick.alpha': '浓淡',
@@ -311,6 +318,7 @@ const STUDIO_I18N = {
     'act.store': 'Save',
 
     // ── 通用小件（开关 / 字重 / 对齐 / 排向）──────────────────────
+    'size.auto': 'Auto', 'size.autoTip': 'Short text is set larger on its own. Drag the slider and this one follows you',
     'weight.regular': 'Regular', 'weight.medium': 'Medium', 'weight.bold': 'Bold',
     'align.left': 'Left', 'align.center': 'Center', 'align.right': 'Right',
     'dir.horizontal': 'Horizontal', 'dir.vertical': 'Vertical',
@@ -422,7 +430,13 @@ const STUDIO_I18N = {
     'bs.torn': 'torn paper', 'bs.brush': 'dry brush', 'bs.snow': 'settled snow', 'bs.invert': 'inverse disc', 'bs.band': 'inverse band',
     'bs.frost': 'frosted glass', 'bs.reed': 'reeded glass', 'bs.mosaic': 'mosaic', 'bs.blurp': 'blur', 'bs.lens': 'water bead',
     // ── pick: style just the selected characters ─────────────────
-    'pick.hint': 'Select some characters to change just their size, colour or font.',
+    'pick.hint': 'Select some characters to change just their size, colour or font — or redact them.',
+    'pick.tabStyle': 'Style', 'pick.tabMask': 'Redact',
+    'pick.mask': 'Hide this one', 'pick.maskAll': 'Hide everywhere', 'pick.maskNote': '“Hide everywhere” remembers these characters: wherever they appear in the text, title or source they stay hidden, next time too. See and undo it under Redaction below.',
+    'mask.title': 'Redaction', 'mask.none': 'Nothing hidden', 'mask.sumNames': '{n} name(s) hidden', 'mask.sumOff': '{n} name(s) kept, shown on this one', 'mask.sumSpots': '{n} selection(s)', 'mask.sumJoin': ', ',
+    'mask.in': 'A name: hidden wherever it appears', 'mask.add': 'Add', 'mask.off': 'Show names on this one', 'mask.note': 'Redacted characters are never drawn: the saved image does not contain them, they are not painted and then covered.',
+    'mask.drop': 'Tap to stop hiding it',
+    'mask.bar': 'Ink bar', 'mask.scribble': 'Scribble', 'mask.tape': 'Paper strip', 'mask.fog': 'Fog', 'mask.mosaic': 'Mosaic', 'mask.box': '□□', 'mask.cross': '××',
     'pick.hintSome': '{n} passage(s) styled separately. Select one to keep editing it.',
     'pick.reset': 'Reset all',
     'pick.alpha': 'Alpha',

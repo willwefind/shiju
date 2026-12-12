@@ -84,7 +84,11 @@ function bOklch(L, C, h){
   return bHex(at(c).map(v => 255 * (v <= .0031308 ? 12.92 * Math.max(0, v) : 1.055 * Math.pow(Math.min(1, v), 1 / 2.4) - .055)));
 }
 const B_HARMONY = { mono: [0, 0], near: [28, -32], contra: [180, 150], split: [150, 210], tri: [120, 240] };
-function bTune(rnd){
+// v3：现调的也过「不掷泥」那道关（bPalW）。早先它绕过去了 —— 橄榄底、卡其底、荧光黄都是从这儿漏出来的。
+function bTune(rnd, v3){
+  for (let k = 0; ; k++){ const p = bTune0(rnd); if (!v3 || k >= 12) return p; const w = bPalW(p, true); if (w >= 1 || (w > 0 && rnd() < w)) return p; }
+}
+function bTune0(rnd){
   const R = (a, b) => a + (b - a) * rnd(), h = rnd() * 360, rel = Object.keys(B_HARMONY)[Math.floor(rnd() * 5)], [da, db] = B_HARMONY[rel], k = rnd();
   let g, i, a, b;
   if (k < .42){ g = bOklch(R(.935, .975), R(.006, .022), h); i = bOklch(R(.2, .28), R(.02, .05), h + da * .5); a = bOklch(R(.48, .6), R(.12, .19), h + da); b = bOklch(R(.45, .58), R(.1, .17), h + db); }

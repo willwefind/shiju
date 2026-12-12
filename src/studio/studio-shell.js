@@ -83,6 +83,12 @@ input[type=text]:disabled{opacity:.5}
 /* min-width:0 —— 少了它，range 撑在自己 129px 的固有宽度上不肯缩，
    「滑块＋数字框＋常中粗」这一行就顶破 308px 的侧栏，底下冒出一条横向滚动条。 */
 .fs input[type=range]{flex:1;min-width:0}
+/* 正文、标题那两排：滑杆至少留 96px，挤不下就让后头的按钮折到第二行。
+   加了「自动」那颗以后，英文界面（Regular / Medium / Bold 三颗很长）在 320–375 宽的手机上滑杆被挤成了 0–21px，根本拖不了 */
+.fs.pl{flex-wrap:wrap;row-gap:6px}
+.fs.pl input[type=range]{flex:1 1 96px}
+input[type=range]{accent-color:var(--fg)}      /* 滑杆跟着面板自己的墨色走：浏览器默认那道蓝，是整块面板上唯一跳出来的颜色 */
+#fsAuto{padding:10px 8px;font-size:11px;white-space:nowrap}
 .fs input[type=number]{width:62px;border:1px solid var(--line);border-radius:4px;padding:5px 6px;
      font:13px inherit;text-align:center;color:var(--fg);background:var(--field)}
 .fs .val{width:44px;text-align:right;font-size:11px;color:var(--dim)}
@@ -228,6 +234,7 @@ function openPanel(text, init = {}){
     blind: null,                    // 版式盲盒：null = 普通版式
     noGround: false,                // 透明底：不铺纸，存成 PNG
     spans: [], titleSpans: [],      // 选中的字单独改过的样式（spans.js）
+    maskStyle: cfg('maskStyle'), maskNames: (cfg('maskNames') || []).slice(),      // 打码（mask.js）：样式，和全文都盖的那几个名字
     paper: cfg('paper'), font: cfg('font'), fontSize: cfg('fontSize'), ink: cfg('ink'),
     orient: cfg('orient'), pages: cfg('pages'),
     weight: cfg('weight'), latinFont: cfg('latinFont'),
@@ -272,9 +279,11 @@ function openPanel(text, init = {}){
           <div class="fs pl" style="margin-top:6px">
             <input type="range" id="fs" min="20" max="96" step="1">
             <input type="number" id="fsn" min="12" max="200" step="1">
+            <span class="sw"><button id="fsAuto" title="${t('size.autoTip')}">${t('size.auto')}</button></span>
             <span class="sw" id="weight">
               <button data-v="0">${t('weight.regular')}</button><button data-v="1">${t('weight.medium')}</button><button data-v="2">${t('weight.bold')}</button></span>
           </div>
+          ${maskHtml()}
           <label>${t('text.title')}</label>
           <input type="text" id="ti" placeholder="${t('text.titlePh')}">
           <div class="fs pl" style="margin-top:6px">
@@ -421,11 +430,38 @@ function openPanel(text, init = {}){
   const fineNeed = () => { const cv = pageCanvases[0]; return !!(cv && plan && cv.getBoundingClientRect().width * (window.devicePixelRatio || 1) > plan.W * 1.15); };
   const fineSoon = () => { clearTimeout(fineTimer); if (rough && fineNeed()) fineTimer = setTimeout(settle, 1600); };
   const settle = () => (typeof requestIdleCallback === 'function' ? requestIdleCallback(() => finish(), { timeout: 2500 }) : finish());      // 等浏览器真闲下来再补
+  // ── 字少就大一点（只管排信纸）──────────────────────────────────────
+  // 一句话用平常的字号排出来，是一小行字浮在一大张空纸中间。开着「自动」的时候，字少就往大里排：
+  // 拿真的排版去试，找最大的、不折出孤字、行数不多的那个号。字一多（或者有空行分段）就回到平常的字号。
+  // 人自己拖过滑杆、套过版式、单独改过某几个字，这一回就听人的，不再自动。存下来的版式里记的是真字号，不记「自动」。
+  let fsAuto = cfg('autoFs') !== false, fsFitted = false;
+  const fsShow = () => { q('#fs').value = Math.max(20, Math.min(96, st.fontSize)); q('#fsn').value = st.fontSize; q('#fsAuto').setAttribute('aria-pressed', fsAuto); };
+  const fitFs = () => {
+    q('#fsAuto').setAttribute('aria-pressed', fsAuto);
+    if (!fsAuto || st.blind) return;
+    const base = cfg('fontSize'), txt = (st.text || '').trim(), n = [...txt.replace(/\s/g, '')].length; let s = base;
+    if (n && n <= 64 && base < 76 && !/\n\s*\n/.test(txt) && !(st.spans || []).length){
+      const cap = n <= 14 ? 78 : n <= 30 ? 68 : n <= 48 ? 60 : 54, most = n <= 14 ? 2 : n <= 30 ? 3 : n <= 48 ? 4 : 5, hard = txt.split('\n').filter(x => x.trim()).length;
+      // 能让每一行都断在句读后头的那个号最好（一句一行），哪怕小一点；没有这样的号，就取最大的
+      let big = 0;
+      for (let z = Math.max(cap, base); z > base; z -= 2){
+        let p; try { p = planPages({ ...st, fontSize: z, blind: null }); } catch { break; }
+        const rows = (p.pages[0] || []).filter(it => !it.gap), lone = rows.length > hard && rows.some(r => [...r.text.replace(/[\s，。、；：？！…—「」『』“”‘’（）,.;:?!]/g, '')].length < 3);
+        if (!(p.pages.length === 1 && p.W === p.S.w && p.H === p.S.h && rows.length <= Math.max(most, hard) && !lone)) continue;
+        if (!big) big = z;
+        if (rows.slice(0, -1).every(r => /[，。、；：？！…—」』”’）,.;:?!]$/.test(r.text.trimEnd()))){ s = z; break; }
+      }
+      if (s === base && big) s = big;
+    }
+    fsFitted = s !== base;
+    if (st.fontSize !== s){ st.fontSize = s; fsShow(); }
+  };
   const draw = () => {
     if (!alive()) return;
     st.text = q('#t').value; st.source = q('#s').value; st.date = q('#d').value;
     st.headText = q('#hd').value; st.title = q('#ti').value;
     st.sourcePrefix = q('#sp').value;
+    fitFs();
     if (dragging){ redrawOnly(); return; }
     try {
       plan = (blindBar && blindBar.take()) || planPages(st);
@@ -608,6 +644,7 @@ function openPanel(text, init = {}){
   function applyPreset(p){
     for (const k of STYLE_KEYS) if (k in p.style && k !== 'blind'){ st[k] = p.style[k]; setCfg(k, st[k]); }
     st.blind = blindFor(p.style.blind || null, q('#t').value, q('#ti').value);
+    if ('fontSize' in p.style){ fsAuto = false; fsFitted = false; q('#fsAuto').setAttribute('aria-pressed', false); }      // 版式里的字号是存下来的，照它的
     q('#hd').value = st.headText; q('#sp').value = st.sourcePrefix;
     q('#fs').value = Math.max(20, Math.min(96, st.fontSize)); q('#fsn').value = st.fontSize;
     q('#ts').value = Math.max(20, Math.min(140, st.titleSize)); q('#tsn').value = st.titleSize;
@@ -1015,6 +1052,8 @@ function openPanel(text, init = {}){
   const mkSize = (key, rng, num, lo, hi, sLo, sHi) => {
     const set = v => {
       const n = Math.max(lo, Math.min(hi, Math.round(+v || DEF[key])));
+      // 自动放大着的时候动了字号：这一回听人的，但不把这个号记成平常的字号（那是给这一句话调的）
+      if (key === 'fontSize' && fsAuto){ fsAuto = false; q('#fsAuto').setAttribute('aria-pressed', false); if (fsFitted){ st[key] = n; q(rng).value = Math.max(sLo, Math.min(sHi, n)); q(num).value = n; draw(); return; } }
       st[key] = n; setCfg(key, n);
       q(rng).value = Math.max(sLo, Math.min(sHi, n)); q(num).value = n;
       draw();
@@ -1023,6 +1062,7 @@ function openPanel(text, init = {}){
     q(num).oninput = e => { if (e.target.value !== '') set(e.target.value); };
   };
   mkSize('fontSize',  '#fs',  '#fsn', 12, 200, 20,  96);
+  q('#fsAuto').onclick = () => { fsAuto = !fsAuto; setCfg('autoFs', fsAuto); if (!fsAuto){ st.fontSize = cfg('fontSize'); fsFitted = false; } fsShow(); draw(); };
   mkSize('titleSize', '#ts',  '#tsn', 12, 300, 20, 140);
   // 取色器：拖的时候就直接用上（st.ink 可以直接是个 #rrggbb，不必先存），存不存随意
   q('#ck').oninput = e => { st.ink = e.target.value; setCfg('ink', st.ink); ownIt('ink'); sync(); draw(); };
@@ -1053,7 +1093,7 @@ function openPanel(text, init = {}){
   };
   q('#il').oninput = e => { st.inkLight   = +e.target.value; setCfg('inkLight',   st.inkLight);   sync(); draw(); };
   q('#pl').oninput = e => { st.paperLight = +e.target.value; setCfg('paperLight', st.paperLight); sync(); draw(); };
-  const pick = mountPick({ mask, st, draw, alive, fillFonts });
+  const pick = mountPick({ mask, st, draw, alive, fillFonts, reveal: (el, pad, most) => frame && frame.reveal(el, pad, most) });
   q('#t').oninput  = e => { pick.edited('body', e); drawTyping(); };
   q('#ti').oninput = e => { pick.edited('title', e); drawTyping(); };
   q('#s').oninput = drawTyping; q('#d').oninput = drawTyping;

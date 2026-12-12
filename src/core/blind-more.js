@@ -101,7 +101,7 @@ const BLIND_MORE = [
     const { R, pal, A, maybe } = B, us = B.units, gap = R(0, .1), cap = Math.round(Math.min(92, Math.sqrt(A.w * A.h / B.N) * .52));
     for (let s = cap; s >= 27; s--){
       const lh = s * 1.9, rows = Math.floor(A.h * .84 / lh), lines = []; for (let i = 0; i < rows; i++) lines.push({ x0: A.x + s * .3, x1: A.x + A.w - s * .3, y: i * lh });
-      const got = bFlow(B, us, s, lines, 'hero', gap); if (!got) continue;
+      const got = bFlow(B, us, s, lines, 'hero', gap, { seam: true }); if (!got) continue;
       const used = got[got.length - 1].y + s, y0 = A.y + (A.h - used) * R(.3, .7) + s / 2, amp = Math.min(s * R(.34, .6), lh * .42), lam = R(300, 720), drift = R(-.9, .9), l = B.layer('hero', { read: true, gentle: true, body: s < 52 }), key = maybe(.7);
       for (const g of got){ const ph = g.x / lam * 6.28 + g.y / lh * drift; B.glyph(l, g.u, g.x, y0 + g.y + Math.sin(ph) * amp, s, { r: Math.cos(ph) * amp * 6.28 / lam * .8, c: key && B.isKey(g.u) ? pal.a : pal.i }); }
       return true;
@@ -114,7 +114,7 @@ const BLIND_MORE = [
     const { R, pal, A } = B, us = B.units, zone = A.h * .6, cap = Math.round(Math.min(86, Math.sqrt(A.w * A.h / B.N) * .5));
     for (let s = cap; s >= 27; s--){
       const lh = s * 1.75, rows = Math.floor(zone / lh), lines = []; for (let i = 0; i < rows; i++) lines.push({ x0: A.x, x1: A.x + A.w * .96, y: A.y + s / 2 + i * lh });
-      const got = bFlow(B, us, s, lines, 'hero'); if (!got) continue;
+      const got = bFlow(B, us, s, lines, 'hero', 0, { tail: false }); if (!got) continue;
       const t0 = R(.34, .55), l = B.layer('hero', { read: true, gentle: true, body: s < 52, quiet: true }), n = got.length, yEnd = got[n - 1].y, drop = A.y + A.h - s * .6 - yEnd, ps = [];
       got.forEach((g, i) => { const t = Math.max(0, (i / (n - 1) - t0) / (1 - t0)), k = t * t; ps.push({ g, k, x: Math.max(A.x + s / 2, Math.min(A.x + A.w - s / 2, g.x + R(-1, 1) * k * s * 1.1)), y: Math.min(A.y + A.h - s * .55, g.y + k * drop * R(.86, 1)) }); });
       // 散是散，别两个字摞在一起
@@ -141,7 +141,7 @@ const BLIND_MORE = [
     const ratio = { moon: 1, drop: 1.22, glass: 1.35, leaf: 1.4 }[kind], size = P([.72, .86, 1]), hgt = Math.min(A.h, A.w * ratio) * size, wid = Math.min(A.w, hgt / ratio * (ratio > 1 ? 1.12 : 1)), y0 = A.y + (A.h - hgt) * P([.2, .5, .5, .8]), cx = W / 2 + (A.w - wid) * P([0, 0, .4, -.4]);
     for (let s = 110; s >= 24; s--){
       const lh = s * 1.5, rows = Math.floor(hgt / lh), lines = []; for (let i = 0; i < rows; i++){ const t = (i + .5) / rows, half = shapes[kind](t) * wid / 2; lines.push({ x0: cx - half, x1: cx + half, y: y0 + (i + .5) * hgt / rows }); }
-      const got = bFlow(B, B.units, s, lines, 'hero'); if (!got) continue;
+      const got = bFlow(B, B.units, s, lines, 'hero', 0, { seam: true, tail: false }); if (!got) continue;
       const used = new Set(got.map(g => g.line)); if (used.size < Math.max(4, rows * .86) || rows < 5) return false;
       const l = B.layer('hero', { read: true, gentle: true, body: s < 52, quiet: true });
       for (const g of got){ const ln = g.line, slack = ln.x1 - ln.end, last = got[got.length - 1].line === ln, idx = got.filter(q => q.line === ln).indexOf(g), dx = last || slack < 0 ? slack / 2 : 0, just = !last && slack > 0 && ln.n > 1 ? slack / (ln.n - 1) * idx : 0; B.glyph(l, g.u, g.x + dx + just, g.y, s, { c: B.isKey(g.u) ? pal.a : pal.i }); }

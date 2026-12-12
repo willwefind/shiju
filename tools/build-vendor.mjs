@@ -29,6 +29,7 @@ export const VENDOR_ORDER = [
   'core/papers.js',
   'core/typeset.js',
   'core/spans.js',
+  'core/mask.js',
   'core/paginate.js',
   'core/layout.js',
   'core/render.js',

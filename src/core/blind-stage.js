@@ -74,11 +74,17 @@ function blindStage(st, S, rnd, pal, fonts, mk, margin = .056){
   // 词缝：大字、诗行断开的时候，不许断在一个词当中
   let seams = null;
   const isSeam = u => { if (u.at === undefined || u.src === 'title') return true; if (!seams){ seams = new Set(); try { for (const s of new Intl.Segmenter('zh', { granularity: 'word' }).segment(B.text)) seams.add(s.index); } catch { return true; } } return seams.has(u.at) && !'着了过的地得们吗呢吧啊'.includes(u.t); };
+  B.isSeam = isSeam;
+  // v3：读的字最小多大（1080 宽的版面上）。字少的时候没有理由小 —— 22 的字放到手机上只有八号，
+  //     一句话缩在角落里要眯着眼找。字越少，下限越高；长文不动。
+  B.floor = () => !B.v3 ? 0 : B.N <= 40 ? 30 : B.N <= 90 ? 27 : B.N <= 150 ? 24 : 0;
   // 拆成差不多齐的几行
   B.split = (units, n) => {
     const out = [], total = B.emOf(units); let cur = [], acc = 0;
     const at = [0]; for (const u of units) at.push(at[at.length - 1] + B.em(u.t));
-    const cuts = []; for (let k = 1; k < n; k++){ let best = -1, cost = 1e9; for (let i = (cuts[cuts.length - 1] || 0) + 1; i < units.length; i++){ const c = Math.abs(at[i] - total * k / n) + (isSeam(units[i]) && !units[i].punct ? 0 : 1.7); if (c < cost){ cost = c; best = i; } } if (best > 0) cuts.push(best); }
+    // v3：断在小句的开头最好（原文里它前头是个句读）；量词后头不断（「一个｜人」）
+    const turn = i => !B.v3 ? 0 : (units[i].at > 0 && units[i].src !== 'title' && B.text && B_PUNCT.test(B.text[units[i].at - 1]) ? -1.2 : 0) + ('个位只条张本件名'.includes(units[i - 1].t) && !units[i].punct ? 1 : 0);
+    const cuts = []; for (let k = 1; k < n; k++){ let best = -1, cost = 1e9; for (let i = (cuts[cuts.length - 1] || 0) + 1; i < units.length; i++){ const c = Math.abs(at[i] - total * k / n) + (isSeam(units[i]) && !units[i].punct ? 0 : 1.7) + turn(i); if (c < cost){ cost = c; best = i; } } if (best > 0) cuts.push(best); }
     units.forEach((u, i) => { if (cuts.includes(i)){ out.push(cur); cur = []; } cur.push(u); });
     out.push(cur);
     return out;
@@ -88,6 +94,8 @@ function blindStage(st, S, rnd, pal, fonts, mk, margin = .056){
   // 折行走拾句自己的 buildItems（避头尾、段落都在里头）。
   B.body = (x, y, w, h, { vertical = false, max = 34, min = 22, va = 'top', ha, align = 'left', c = pal.i, layer } = {}) => {
     if (B.solo) return { x, y, w, h: 0, s: max };                   // 就这么一句，主角就是全文，不必再抄一遍
+    // v3：字少，正文就别缩着 —— 下限抬高，上限也跟着放开（框里放得下才会用到）
+    if (B.floor()){ min = Math.max(min, B.floor()); max = Math.max(Math.round(max * (B.N <= 30 ? 1.4 : B.N <= 60 ? 1.22 : 1.1)), min + 6); }
     // 短的、有好几小句的，按诗排：一句一行，长句在词缝里折，行首错落
     if (B.verse === undefined) B.verse = B.cjk && B.N <= 100 && B.clauses.length >= 2 && B.clauses.length <= 10 && (B.verseRnd || rnd)() < .8 ? bP(B.verseRnd || rnd, ['flush', 'stair', 'loose', 'loose', 'hang']) : '';
     if (B.verse && w >= 90 && h >= 50){ const got = B.verseBody(x, y, w, h, { vertical, max: Math.round(max * 1.12), min, va, ha, align, c, layer }); if (got) return got; }
@@ -225,13 +233,18 @@ function blindStage(st, S, rnd, pal, fonts, mk, margin = .056){
 const bFont = (B, f, s) => `${(B.fonts[f + 'W'] || '')}${s}px ${B.fonts[f] || B.fonts.body}`;
 
 // 不等宽的一叠行：把单位按顺序灌进去。灌不完返回 null。
-function bFlow(B, units, s, lines, f = 'body', gap = 0){
-  const out = []; let i = 0;
+// v3 多两样（opt）：
+//   seam ＝ 不把一个词拆在两行（「纸｜页」「有人｜说」）：一个词在这行剩下的地方放不下、下一行又放得下，就整个带下去；
+//   tail ＝ 末行不许只剩一个字（「……这算不算一种交｜换？」）：碰上就算没灌成，调用方会换一个字号再灌。
+function bFlow(B, units, s, lines, f = 'body', gap = 0, opt = {}){
+  const out = [], v3 = !!B.v3, seam = v3 && opt.seam, tail = v3 && opt.tail !== false; let i = 0;
+  const wordW = k => { let w = 0, j = k; do { w += (B.em(units[j].t, f) + gap) * s; j++; } while (j < units.length && j - k < 4 && !units[j].punct && !B.isSeam(units[j])); return w; };
   for (const ln of lines){
     let x = ln.x0, n = 0;
     while (i < units.length){
       const u = units[i], w = (B.em(u.t, f) + gap + (n && u.sp ? .28 : 0)) * s;
       const hang = u.punct && NO_START.includes(u.t[0]);
+      if (seam && n && !u.punct && !u.latin && B.isSeam(u)){ const ww = wordW(i); if (ww > w + 1 && x + ww > ln.x1 + .5 && ww <= (ln.x1 - ln.x0) * .9) break; }
       if (n && x + w > ln.x1 + (hang ? s * .7 : .5)){
         // 句读不站行首：挂不住的，就把前一个字一起带下去
         while (n > 1 && units[i].punct && NO_START.includes(units[i].t[0])){ const back = out.pop(); i--; n--; x = back.x - B.em(back.u.t, f) * s / 2; }
@@ -245,7 +258,10 @@ function bFlow(B, units, s, lines, f = 'body', gap = 0){
       x += ew + gap * s; i++; n++;
     }
     ln.n = n; ln.end = x;
-    if (i >= units.length) return out;
+    if (i >= units.length){
+      if (tail && out.length > 6){ const last = out.filter(g => g.line === ln && !g.u.punct).length, used = new Set(out.map(g => g.line)).size; if (used > 1 && last < 2) return null; }
+      return out;
+    }
   }
   return null;
 }

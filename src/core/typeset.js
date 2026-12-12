@@ -91,13 +91,15 @@ function quoteDepthAtPage(pages, idx){
 //    于是「一句话说到第二行就变回墨色」—— 颜色在折行处断掉，看着像坏了。
 //    现在由调用方把上一行结束时的深度传进来。
 function drawRich(ctx, x, y, line, inkColor, quoteColor, stroke, depth0 = 0, rich = null){
-  let depth = depth0, run = '', runCol = null, runSty = null;
+  let depth = depth0, run = '', runCol = null, runSty = null, runMk = false;
   const drop = rich ? richBaseline(ctx, rich) : null;   // 大小字混排：全行坐在同一条基线上
   if (drop != null){ ctx.textBaseline = 'alphabetic'; y += drop; }
   const flush = () => {
     if (!run) return;
     const sw = runSty ? runSty.stroke : stroke;
     if (runSty) ctx.font = styleFont(runSty);
+    // 打了码的一截（mask.js）：量它本来的宽，照样式画一条，不画字
+    if (runMk){ const w = ctx.measureText(run).width, sz = runSty ? runSty.size : maskFontPx(ctx); drawMask(ctx, x, drop != null ? y - sz * .88 : y, w, sz, run.length, runCol, false, runSty ? runSty.alpha : undefined); x += w; run = ''; return; }
     const keep = ctx.globalAlpha; if (runSty && runSty.alpha !== undefined) ctx.globalAlpha = keep * runSty.alpha;
     ctx.fillStyle = runCol;
     if (sw > 0){
@@ -114,7 +116,8 @@ function drawRich(ctx, x, y, line, inkColor, quoteColor, stroke, depth0 = 0, ric
     if (Q_OPEN.includes(ch)) depth++;
     // 自己挑过颜色的字，压过引号变色
     const col = (sty && sty.ink) || (depth > 0 ? quoteColor : inkColor);
-    if (col !== runCol || sty !== runSty){ flush(); runCol = col; runSty = sty; }
+    const mk = ch === MASK_CH;
+    if (col !== runCol || sty !== runSty || mk !== runMk){ flush(); runCol = col; runSty = sty; runMk = mk; }
     run += ch;
     if (Q_CLOSE.includes(ch)) depth = Math.max(0, depth - 1);
   }
@@ -138,7 +141,14 @@ function richBaseline(ctx, rich){
   return Math.max(...pick.map(r => baseDrop(ctx, styleFont(r))));
 }
 const strokeFor = (weight, size) => [0, size * 0.020, size * 0.042][weight || 0] || 0;
-const tracked      = (ctx, x, y, str, tr) => { for (const c of str){ ctx.fillText(c, x, y); x += ctx.measureText(c).width + tr; } };
+const tracked      = (ctx, x, y, str, tr) => {
+  const cs = [...str];
+  for (let i = 0; i < cs.length; i++){
+    // 出处里打了码的名字：连着的几个并成一条
+    if (cs[i] === MASK_CH){ let j = i, w = 0; while (j < cs.length && cs[j] === MASK_CH){ w += ctx.measureText(cs[j]).width + tr; j++; } drawMask(ctx, x, y, w - tr, maskFontPx(ctx), j - i, ctx.fillStyle, false); x += w; i = j - 1; continue; }
+    ctx.fillText(cs[i], x, y); x += ctx.measureText(cs[i]).width + tr;
+  }
+};
 const trackedWidth = (ctx, str, tr) => { let w = 0; for (const c of str) w += ctx.measureText(c).width; return w + tr*(str.length-1); };
 
 // ── 竖排 ────────────────────────────────────────────────────────────
@@ -209,7 +219,9 @@ function wrapVertical(str, size, colH, ctx, mk, rich){
 function drawColumn(ctx, x, y, col, size, inkColor, quoteColor, stroke, depth0 = 0, rich = null){
   let depth = depth0, cy = y;
   const M = maxSize(rich, size);
-  for (const cell of vCells(col, rich)){
+  const cells = vCells(col, rich);
+  for (let ci = 0; ci < cells.length; ci++){
+    const cell = cells[ci];
     const ch = cell.t, sty = rich ? rich[cell.at] : null;
     const sz = sty ? sty.size : size, sw = sty ? sty.stroke : stroke;
     const gx = x + (M - sz) / 2, keep = ctx.globalAlpha;
@@ -218,6 +230,11 @@ function drawColumn(ctx, x, y, col, size, inkColor, quoteColor, stroke, depth0 =
     if (Q_OPEN.includes(ch)) depth++;
     const c = (sty && sty.ink) || (depth > 0 ? quoteColor : inkColor);
     ctx.fillStyle = c;
+    // 打了码的字（mask.js）：往下连着的几个并成一条，照样式画，不画字
+    if (ch === MASK_CH){
+      let k = 1; while (ci + k < cells.length && cells[ci + k].t === MASK_CH && (rich ? rich[cells[ci + k].at] : null) === sty) k++;
+      drawMask(ctx, gx, cy, sz, sz * k, k, c, true); ctx.globalAlpha = keep; cy += sz * k; ci += k - 1; continue;
+    }
     if (sw > 0){ ctx.strokeStyle = c; ctx.lineWidth = sw; ctx.lineJoin = 'round'; ctx.miterLimit = 2; }
 
     const cw = ctx.measureText(ch).width;
